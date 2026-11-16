@@ -9,7 +9,7 @@
  * la 4ᵉ mire sert à l'auto-contrôle des étalons et à la mesure du roll du clip.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, waitFor, configure } from '@testing-library/react'
+import { render, waitFor, configure, fireEvent } from '@testing-library/react'
 import CalibrationOverlay from '../CalibrationOverlay'
 
 configure({ asyncUtilTimeout: 3000 })
@@ -37,8 +37,16 @@ function detection(nbMires, quadCheck = null) {
   const base = [
     { x: 299, y: 700 }, { x: 499, y: 700 }, { x: 699, y: 700 },
   ]
+  // v22.1/v23.5 : les DEUX mires hautes (miroir), à ±25 mm de l'axe, soit
+  // 100 px de chaque côté à l'échelle 0,25 mm/px → 200 px = 50 mm entre elles.
+  // Ordre du backend : `facial_haute` (+25 mm) puis son miroir (−25 mm), donc
+  // x = 599 puis x = 399. L'ordre compte pour la rétro-projection.
+  const hautes = [{ x: 599, y: 644 }, { x: 399, y: 644 }]
+  const markers = nbMires >= 5
+    ? [...base, ...hautes]
+    : nbMires === 4 ? [...base, { x: 620, y: 644 }] : base
   return {
-    markers: nbMires === 4 ? [...base, { x: 620, y: 644 }] : base,
+    markers,
     scale_mm_per_px: 0.25,
     spacing_px: 200,
     detection_confidence: 0.96,
@@ -79,6 +87,34 @@ describe('CalibrationOverlay — clip v19.5 à 4 mires', () => {
       return el
     })
     expect(indicateur.textContent).not.toMatch(/infructueuse/)
+  })
+
+  it('transmet le miroir détecté au calibrage validé', async () => {
+    // Le clip seul sait que la prise de vue est retournée ; l'écran des
+    // pupilles doit le recevoir pour ne pas inverser OD et OG.
+    reponse.value = {
+      ...detection(5),
+      image_mirrored: true,
+      orientation_prise_de_vue: 'miroir',
+    }
+    const onCalibrated = vi.fn()
+    const { container } = render(
+      <CalibrationOverlay imageUrl="blob:fake" onCalibrated={onCalibrated} onSkip={() => {}} />
+    )
+    await waitFor(() =>
+      expect(container.querySelector('[data-detect="method"]')?.textContent)
+        .toMatch(/selfie/))
+
+    const valider = [...container.querySelectorAll('button')]
+      .find((b) => /Valider la calibration/.test(b.textContent))
+    expect(valider).toBeTruthy()
+    fireEvent.click(valider)
+
+    expect(onCalibrated).toHaveBeenCalledTimes(1)
+    const payload = onCalibrated.mock.calls[0][0]
+    expect(payload.imageMirrored).toBe(true)
+    expect(payload.nClipMarkers).toBe(5)
+    expect(payload.source).toBe('backend_auto')
   })
 
   it('ne pose que les 3 mires de la rangée (la 4e n’est pas un repère de calibrage)', async () => {
@@ -178,5 +214,80 @@ describe('CalibrationOverlay — clip v19.5 à 4 mires', () => {
       expect(el.textContent).toMatch(/infructueuse/)
     })
     expect(container.querySelectorAll('[data-markerid]').length).toBe(0)
+  })
+
+  // ── Contrôle automatique des étalons ──────────────────────────────────────
+  // Il mesure les segments connus du clip sur les mires DÉTECTÉES : aucun
+  // doigt, donc aucune erreur de placement. À 5 mires, les points sont
+  // rétro-projetés dans le plan du clip, ce qui neutralise l'inclinaison de
+  // la prise de vue. C'est ce que la réglette ne peut pas faire (1 mm ≈ 2 px
+  // d'écran).
+
+  it('contrôle les quatre étalons du clip à 5 mires, sans aucun pointage', async () => {
+    reponse.value = detection(5)
+    const { container } = monter()
+    const bloc = await waitFor(() => {
+      const el = container.querySelector('[data-mire-check]')
+      expect(el).toBeTruthy()
+      return el
+    })
+    const cellules = [...bloc.querySelectorAll('[data-span]')]
+    expect(cellules.map((c) => c.getAttribute('data-span')))
+      .toEqual(['gauche_centre', 'centre_droite', 'gauche_droite', 'hautes'])
+    // Projection exacte du plan du clip : 50 / 50 / 100 / 50 mm.
+    expect(bloc.textContent).toMatch(/50\.00 mm/)
+    expect(bloc.textContent).toMatch(/100\.00 mm/)
+    expect(bloc.textContent).toMatch(/Étalons conformes/)
+    for (const c of cellules) expect(c.textContent).toMatch(/[+-]0\.00 %/)
+  })
+
+  it('ne dépend plus de l’échelle scalaire quand le plan est déterminé', async () => {
+    // Mêmes mires, échelle 0,2645 (+5,8 %) : la mesure dans le plan du clip
+    // ne la consulte pas. L'échelle reste le rôle du damier ; ce contrôle-ci
+    // valide la géométrie de la détection.
+    reponse.value = { ...detection(5), scale_mm_per_px: 0.2645 }
+    const { container } = monter()
+    const bloc = await waitFor(() => {
+      const el = container.querySelector('[data-mire-check]')
+      expect(el).toBeTruthy()
+      return el
+    })
+    expect(bloc.textContent).toMatch(/Étalons conformes/)
+    const haut = bloc.querySelector('[data-span="hautes"]')
+    expect(haut.textContent).toMatch(/50\.00 mm/)
+    expect(haut.getAttribute('title')).toMatch(/attendu 50\.00 mm/)
+  })
+
+  it('passe en rouge quand une mire est détectée hors de sa rangée', async () => {
+    // Le centre est détecté 30 px trop bas : aucune pose du plan ne peut
+    // expliquer cet écart. La correction perspective le traduit en +3,92 %
+    // sur les deux demi-portées.
+    const detectionFausse = detection(5)
+    detectionFausse.markers[1] = { x: 499, y: 730 }
+    reponse.value = detectionFausse
+    const { container } = monter()
+    const bloc = await waitFor(() => {
+      const el = container.querySelector('[data-mire-check]')
+      expect(el).toBeTruthy()
+      return el
+    })
+    expect(bloc.textContent).toMatch(/Écart max 3\.92 %/)
+    const centre = bloc.querySelector('[data-span="gauche_centre"]')
+    expect(centre.textContent).toMatch(/51\.96 mm/)
+    expect(centre.textContent).toMatch(/\+3\.92 %/)
+    // Le rouge est porté par la valeur d'écart, pas par le bloc entier.
+    expect(centre.querySelector('div:last-child').getAttribute('style')).toMatch(/red/)
+  })
+
+  it('un clip à 3 mires ne contrôle que la rangée (pas d’étalon inventé)', async () => {
+    reponse.value = detection(3)
+    const { container } = monter()
+    const bloc = await waitFor(() => {
+      const el = container.querySelector('[data-mire-check]')
+      expect(el).toBeTruthy()
+      return el
+    })
+    expect(bloc.querySelectorAll('[data-span]')).toHaveLength(3)
+    expect(bloc.querySelector('[data-span="hautes"]')).toBeNull()
   })
 })

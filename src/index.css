@@ -22,6 +22,10 @@
   --color-green-bg: #1a2a1a;
   --color-gold-bg: #2a281e;
   --color-purple-bg: #1e1a2a;
+  /* Repères de mesure sur photo : cyan plutôt qu'or, illisible sur les carnations.
+     Le contraste vient aussi du halo sombre + trait clair, pas de la teinte seule. */
+  --color-marker: #22d3ee;
+  --color-marker-light: #67e8f9;
 
   font-family: 'Inter', system-ui, sans-serif;
   color-scheme: dark;

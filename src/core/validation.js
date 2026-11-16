@@ -10,8 +10,6 @@ export const VALIDATION_THRESHOLDS = {
   // DP binoculaire adulte normal
   PD_BINOC_MIN: 50,
   PD_BINOC_MAX: 75,
-  // Tolérance somme monoculaires vs binoculaire
-  PD_SUM_TOLERANCE: 3,
   // Pont (EIV) réaliste
   PONT_MIN: 5,
   PONT_MAX: 40
@@ -19,7 +17,7 @@ export const VALIDATION_THRESHOLDS = {
 
 /**
  * Valide un ensemble de mesures
- * @param {Object} measurements - { pd, pdMonoculaireGauche, pdMonoculaireDroit, pont }
+ * @param {Object} measurements - { pd, pont }
  * @param {Object} [thresholds] - Seuils personnalisés (optionnel)
  * @returns {Object} { valid, issues, level }
  *   level: 'ok' | 'warning' | 'error'
@@ -27,7 +25,7 @@ export const VALIDATION_THRESHOLDS = {
 export function validateMeasurements(measurements, thresholds = VALIDATION_THRESHOLDS) {
   const issues = []
 
-  const { pd, pdMonoculaireGauche, pdMonoculaireDroit, pont } = measurements
+  const { pd, pont } = measurements
 
   // DP binoculaire
   if (pd != null) {
@@ -38,18 +36,9 @@ export function validateMeasurements(measurements, thresholds = VALIDATION_THRES
     }
   }
 
-  // Cohérence monoculaires vs binoculaire
-  if (pdMonoculaireGauche != null && pdMonoculaireDroit != null && pd != null) {
-    const sum = pdMonoculaireGauche + pdMonoculaireDroit
-    const diff = Math.abs(sum - pd)
-    if (diff > thresholds.PD_SUM_TOLERANCE) {
-      issues.push({
-        code: 'PD_SUM_MISMATCH',
-        message: `Somme des monoculaires (${sum.toFixed(1)}mm) incohérente avec la DP binoculaire (${pd}mm)`,
-        severity: 'warning'
-      })
-    }
-  }
+  // ⚠️ Pas de contrôle « somme des monoculaires = binoculaire » : les deux
+  // valeurs sont calculées sur le MÊME axe, donc l'égalité est vraie par
+  // construction. Un tel contrôle ne pouvait jamais signaler un défaut.
 
   // Pont (EIV)
   if (pont != null) {

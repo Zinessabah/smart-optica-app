@@ -1,9 +1,25 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { RotateCcw, Check, SkipForward, AlertTriangle, Loader2, Settings2, Camera, Ruler, ZoomIn } from 'lucide-react'
 import { analyzeCalibration } from './services/api'
-import { resolveValidatedCalibration } from './core/optics'
+import { resolveValidatedCalibration, calculateScale } from './core/optics'
+import { checkFacialSpans } from './core/facialSpans'
 import { calibrateFromKnownDistance } from './core/noClipCalibration'
 import PrecisionLoupe from './components/PrecisionLoupe'
+
+// Tons du contrôle des étalons : vert = conforme, or = à surveiller, rouge =
+// incohérent. Mêmes tokens que le reste de l'écran, aucune couleur inventée.
+const SPAN_TONE_COLOR = {
+  ok: 'var(--color-green)',
+  warn: 'var(--color-gold-light)',
+  bad: 'var(--color-red)',
+}
+
+// Arrondi d'affichage : évite le « -0.00 % » (valeur négative sous le pas
+// d'affichage) qui donne l'impression d'un écart alors que la mesure est nulle.
+function formatDeviation(pct) {
+  const arrondi = Math.abs(pct) < 0.005 ? 0 : pct
+  return `${arrondi >= 0 ? '+' : ''}${arrondi.toFixed(2)} %`
+}
 
 export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onRetake, initialPoints }) {
   const [points, setPoints] = useState([])
@@ -21,6 +37,10 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
   const [showSpacingInput, setShowSpacingInput] = useState(false)
   const [autoDetecting, setAutoDetecting] = useState(true)
   const [autoFailed, setAutoFailed] = useState(false)
+  // Détection serveur RETENUE (au moins 3 mires) : c'est elle qui autorise le
+  // contrôle automatique des étalons. Un pointage manuel ne le déclenche pas —
+  // son échelle est déduite des points posés, le contrôle serait circulaire.
+  const [autoDetected, setAutoDetected] = useState(false)
   const backendScaleRef = useRef(null)  // échelle issue de la détection automatique
   const manuallyAdjustedRef = useRef(false)
   const cancelAutoRef = useRef(false)
@@ -85,13 +105,18 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
     cancelAutoRef.current = true
     setAutoDetecting(false)
     setAutoFailed(true)
+    setAutoDetected(false)
   }, [])
 
   useEffect(() => {
     if (!imageUrl) return
+    // Une nouvelle image ne doit jamais hériter des métadonnées de la précédente
+    // (notamment le miroir, qui décide des côtés OD/OG).
+    backendScaleRef.current = null
     // TOUJOURS appeler l'API backend
     setAutoDetecting(true)
     setAutoFailed(false)
+    setAutoDetected(false)
     cancelAutoRef.current = false
 
     ;(async () => {
@@ -115,6 +140,7 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
           setPoints(detected.slice(0, 3))
           setInfoMarkers(detected.slice(3))
           setAutoDetecting(false)
+          setAutoDetected(true)
           const scaleInfo = {
             scalePxToMm: apiResult.scale_mm_per_px,
             pixelDist1: Math.round(apiResult.spacing_px),
@@ -123,11 +149,17 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
             headRotation: 0,
             poseAssessment: 'Automatique (backend)',
             source: 'backend_auto',
+            backendConfidence: apiResult.detection_confidence ?? null,
+            nClipMarkers: detected.length,
+            // ORIENTATION de la prise de vue, LUE SUR les damiers du clip : selfie
+            // (image retournée) ou caméra arrière. ⚠️ En selfie, le côté « gauche » de
+            // l'image est le côté DROIT du porteur : à ne pas confondre pour l'œil
+            // droit et l'œil gauche. `null` = signature illisible, on n'affirme rien.
+            imageMirrored: apiResult.image_mirrored ?? null,
+            orientationPrise: apiResult.orientation_prise_de_vue ?? null,
           }
           setDebugInfo({
             ...scaleInfo,
-            backendConfidence: apiResult.detection_confidence,
-            nClipMarkers: detected.length,
             // Roll du clip (C) : référence MÉCANIQUE (les mires du clip), mesurée
             // sans dépendre d'un visage. Affiché en degrés, pas en %.
             clipRollDeg: apiResult.facial_quad_check?.roll_deg ?? null,
@@ -137,12 +169,6 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
             // cette nuance l'app afficherait la même chose dans les deux cas.
             quadValid: apiResult.facial_quad_check?.quad_valid ?? null,
             quadNPoints: apiResult.facial_quad_check?.n_points ?? null,
-            // ORIENTATION de la prise de vue, LUE SUR les damiers du clip : selfie
-            // (image retournée) ou caméra arrière. ⚠️ En selfie, le côté « gauche » de
-            // l'image est le côté DROIT du porteur : à ne pas confondre pour l'œil
-            // droit et l'œil gauche. `null` = signature illisible, on n'affirme rien.
-            imageMirrored: apiResult.image_mirrored ?? null,
-            orientationPrise: apiResult.orientation_prise_de_vue ?? null,
           })
           backendScaleRef.current = scaleInfo  // stocker pour confirmCalibration
           return
@@ -152,6 +178,7 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
         // et l'utilisateur n'avait aucun moyen de reprendre la main.
         setAutoDetecting(false)
         setAutoFailed(true)
+        setAutoDetected(false)
         setDebugInfo({
           error: `Détection incomplète : ${detected.length} mire(s) sur 3 — pointage manuel`,
         })
@@ -161,6 +188,7 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
         if (!cancelAutoRef.current) {
           setAutoDetecting(false)
           setAutoFailed(true)
+          setAutoDetected(false)
           // ⚠️ TROIS ÉCHECS DIFFÉRENTS, TROIS MESSAGES DIFFÉRENTS.
           // Avant, tout tombait sur « API indisponible », puis l'écran affichait
           // « Détection infructueuse ». Un HTTP 500 (le serveur a planté pendant
@@ -226,27 +254,40 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
   // Réticule du repère — SOURCE UNIQUE, partagée avec la loupe (qui le grossit du même
   // facteur que l'image). La loupe dessinait sa propre croix, différente du repère.
   const reticleNode = (dragging) => {
-    // UN SEUL ACCENT. L'écran portait trois couleurs concurrentes — or, magenta
-    // (#ff2dd0) et cyan (#5eead4) — et l'œil ne savait plus ce qui mesure, ce qui
-    // informe et ce qui attend un geste. Désormais tout ce qui est MESURÉ est or.
-    // La distinction « manipulable / simplement vu » passe par la FORME : anneau
-    // plein + croix pour les trois repères, anneau pointillé pour les mires hautes.
+    // UN SEUL ACCENT, mais un accent LISIBLE. L'or #c9a05a se confondait avec les
+    // carnations et le damier clair du clip : le repère n'était plus identifiable.
+    // Le cyan est complémentaire de la peau et se détache aussi du damier.
     //
-    // La croix est volontairement À TROU CENTRAL : une croix pleine masque le
-    // damier qu'on vise, alors qu'on demande de poser le repère au centre d'un
-    // motif de 2,5 mm.
-    const c = dragging ? 'var(--color-gold-light)' : 'var(--color-gold)'
+    // Le contraste ne repose pas sur la teinte seule : chaque trait a un liseré
+    // sombre, et la croix un liseré clair par-dessus. Le repère reste donc lisible
+    // sur peau claire, cheveux noirs et cases blanches du damier.
+    //
+    // La distinction « manipulable / simplement vu » reste portée par la FORME :
+    // anneau plein + croix pour les trois repères, anneau pointillé pour les mires
+    // hautes. La croix est À TROU CENTRAL : une croix pleine masquerait le damier
+    // qu'on vise, alors qu'on pose le repère au centre d'un motif de 2,5 mm.
+    const c = dragging ? 'var(--color-marker-light)' : 'var(--color-marker)'
     return (
-      <svg width="24" height="24" viewBox="0 0 24 24" className="mx-auto block"
-        style={{ filter: 'drop-shadow(0 0 4px rgba(0,0,0,0.55))' }}>
-        <circle cx="12" cy="12" r="9.5" fill="none" stroke={c} strokeWidth={dragging ? 2 : 1.7} />
-        <g stroke={c} strokeWidth="1.5" strokeLinecap="round">
-          <line x1="12" y1="2.6" x2="12" y2="6.6" />
-          <line x1="12" y1="17.4" x2="12" y2="21.4" />
-          <line x1="2.6" y1="12" x2="6.6" y2="12" />
-          <line x1="17.4" y1="12" x2="21.4" y2="12" />
+      <svg width="30" height="30" viewBox="0 0 30 30" className="mx-auto block"
+        style={{ filter: 'drop-shadow(0 0 4px rgba(0,0,0,0.85))' }}>
+        {/* Anneau : liseré sombre (fond clair) puis accent (identité) */}
+        <circle cx="15" cy="15" r="10" fill="none" stroke="rgba(4,10,16,0.85)" strokeWidth="4" />
+        <circle cx="15" cy="15" r="10" fill="none" stroke={c} strokeWidth={dragging ? 2.6 : 2} />
+        {/* Croix : liseré sombre puis blanc → toujours un des deux traits visible */}
+        <g stroke="rgba(4,10,16,0.85)" strokeWidth="3.6" strokeLinecap="round">
+          <line x1="15" y1="3.2" x2="15" y2="8.4" />
+          <line x1="15" y1="21.6" x2="15" y2="26.8" />
+          <line x1="3.2" y1="15" x2="8.4" y2="15" />
+          <line x1="21.6" y1="15" x2="26.8" y2="15" />
         </g>
-        <circle cx="12" cy="12" r={dragging ? 1.9 : 1.6} fill={c} />
+        <g stroke="#fff" strokeWidth="1.5" strokeLinecap="round">
+          <line x1="15" y1="3.2" x2="15" y2="8.4" />
+          <line x1="15" y1="21.6" x2="15" y2="26.8" />
+          <line x1="3.2" y1="15" x2="8.4" y2="15" />
+          <line x1="21.6" y1="15" x2="26.8" y2="15" />
+        </g>
+        <circle cx="15" cy="15" r="2.6" fill="rgba(4,10,16,0.9)" />
+        <circle cx="15" cy="15" r={dragging ? 2 : 1.7} fill={c} />
       </svg>
     )
   }
@@ -355,23 +396,44 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
 
   const resetPoints = () => {
     setPoints([])
+    setInfoMarkers([])
     setDebugInfo(null)
     setAutoFailed(false)
+    setAutoDetected(false)
     backendScaleRef.current = null
     manuallyAdjustedRef.current = false
   }
 
   const confirmCalibration = () => {
+    const autoMeta = backendScaleRef.current || null
     const scaleData = resolveValidatedCalibration(
       points,
       markerSpacing,
-      backendScaleRef.current,
+      autoMeta,
       manuallyAdjustedRef.current,
     )
-    if (scaleData) onCalibrated(scaleData)
+    if (!scaleData) return
+    // Le miroir et la confiance serveur viennent de la DÉTECTION, pas de
+    // l'échelle : même si l'opticien a retouché un point (échelle manuelle),
+    // l'orientation de la prise de vue reste connue et doit suivre.
+    onCalibrated({
+      ...scaleData,
+      imageMirrored: autoMeta?.imageMirrored ?? scaleData.imageMirrored ?? null,
+      orientationPrise: autoMeta?.orientationPrise ?? scaleData.orientationPrise ?? null,
+      backendConfidence: autoMeta?.backendConfidence ?? scaleData.backendConfidence ?? null,
+      nClipMarkers: autoMeta?.nClipMarkers ?? scaleData.nClipMarkers ?? null,
+    })
   }
 
   const allPlaced = points.length === 3
+
+  // Contrôle automatique des étalons : on mesure les segments CONNUS du clip
+  // (50 / 50 / 100 / 50 mm) avec l'échelle active, sur les mires réellement
+  // détectées. Aucune pose de doigt : c'est la vérification que la réglette ne
+  // peut pas faire (elle se place au pixel d'écran près, ~1 mm par 2 px).
+  const spanCheck = autoDetected && allPlaced
+    ? checkFacialSpans([...points, ...infoMarkers], debugInfo?.scalePxToMm)
+    : null
 
   return (
     <div className="rounded-2xl border overflow-hidden animate-fade-in" style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
@@ -471,12 +533,12 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
                   pas un instrument sur une échelle inventée) ; champ resserré à 1,5 %. */}
               <PrecisionLoupe dr={dr} imageSize={imageSize} imageUrl={imageUrl}
                 pos={aim?.pos || (dragTarget ? points[dragTarget.index] : null)}
-                color={noClipMode ? '#06b6d4' : '#c9a05a'}
+                color={noClipMode ? '#c084fc' : 'var(--color-marker)'}
                 label={dragTarget ? `Repère ${dragTarget.index + 1}`
                   : noClipMode ? 'Sans clip'
                   : `Repère ${Math.min(points.length + 1, 3)}`}
                 fallbackPct={1.5}
-                reticle={reticleNode(!!dragTarget)} reticleSize={22}
+                reticle={reticleNode(!!dragTarget)} reticleSize={30}
                 hint={aim ? 'relâcher' : null} />
 
               {points.map((p, i) => {
@@ -501,14 +563,16 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
                     </div>
 
                     {/* Libellé SOUS le point, hors flux : ne participe plus au centrage */}
-                    <div data-marker-label="1" className="text-[10px] text-center font-bold tracking-wider px-1 rounded-sm"
+                    <div data-marker-label="1" className="text-[10px] text-center font-bold tracking-wider"
                       style={{
-                        position: 'absolute', left: 0, top: 14,
+                        position: 'absolute', left: 0, top: 17,
                         transform: 'translateX(-50%)', whiteSpace: 'nowrap',
-                        color: isDragging ? 'var(--color-gold-light)' : 'var(--color-gold)',
-                        opacity: isDragging ? 1 : 0.82,
-                        background: 'rgba(10, 10, 12, 0.6)',
-                        border: '1px solid rgba(201, 160, 90, 0.22)',
+                        color: '#f1f5f9',
+                        opacity: isDragging ? 1 : 0.95,
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background: 'rgba(4, 10, 16, 0.9)',
+                        boxShadow: '0 1px 5px rgba(0,0,0,0.6)',
                       }}>
                       {['Gauche','Centre','Droite'][i]}
                     </div>
@@ -523,12 +587,20 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
               {infoMarkers.length > 0 && (
                 <>
                   {infoMarkers.length === 2 && (
-                    <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ zIndex: 4 }}>
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none"
+                      style={{ zIndex: 4, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.9))' }}>
+                      {/* Liseré sombre sous le pointillé : contraste sur damier clair */}
                       <line x1={`${(infoMarkers[0].x / imageSize.width) * 100}%`}
                         y1={`${(infoMarkers[0].y / imageSize.height) * 100}%`}
                         x2={`${(infoMarkers[1].x / imageSize.width) * 100}%`}
                         y2={`${(infoMarkers[1].y / imageSize.height) * 100}%`}
-                        stroke="var(--color-gold)" strokeOpacity="0.4" strokeWidth="1"
+                        stroke="rgba(4,10,16,0.9)" strokeWidth="3.4"
+                        strokeDasharray="2 4" />
+                      <line x1={`${(infoMarkers[0].x / imageSize.width) * 100}%`}
+                        y1={`${(infoMarkers[0].y / imageSize.height) * 100}%`}
+                        x2={`${(infoMarkers[1].x / imageSize.width) * 100}%`}
+                        y2={`${(infoMarkers[1].y / imageSize.height) * 100}%`}
+                        stroke="var(--color-marker)" strokeOpacity="1" strokeWidth="1.7"
                         strokeDasharray="2 4" />
                     </svg>
                   )}
@@ -542,15 +614,19 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
                       {/* MÊME COULEUR, FORME DIFFÉRENTE : anneau POINTILLÉ, plus fin,
                           sans croix. Une mire haute est VUE, elle n'est pas manipulable —
                           la forme le dit sans introduire une troisième couleur. */}
-                      <svg width="20" height="20" viewBox="0 0 20 20" className="mx-auto block"
-                        style={{ filter: 'drop-shadow(0 0 3px rgba(0,0,0,0.6))' }}>
-                        <circle cx="10" cy="10" r="7" fill="none" stroke="var(--color-gold)"
-                          strokeWidth="1.4" strokeDasharray="3 2.6" strokeOpacity="0.72" />
-                        <circle cx="10" cy="10" r="1.5" fill="var(--color-gold)" fillOpacity="0.72" />
+                      <svg width="22" height="22" viewBox="0 0 22 22" className="mx-auto block"
+                        style={{ filter: 'drop-shadow(0 0 3px rgba(0,0,0,0.9))' }}>
+                        {/* Liseré sombre : l'anneau pointillé reste net sur le damier clair */}
+                        <circle cx="11" cy="11" r="7.5" fill="none" stroke="rgba(4,10,16,0.9)" strokeWidth="3.6" />
+                        <circle cx="11" cy="11" r="7.5" fill="none" stroke="var(--color-marker)"
+                          strokeWidth="2" strokeDasharray="3.5 2.6" strokeOpacity="1" />
+                        <circle cx="11" cy="11" r="2.4" fill="rgba(4,10,16,0.9)" />
+                        <circle cx="11" cy="11" r="1.5" fill="var(--color-marker)" />
                       </svg>
-                      <div className="text-[9px] text-center font-medium tracking-wide"
-                        style={{ color: 'var(--color-gold)', opacity: 0.62, whiteSpace: 'nowrap',
-                                 textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}>
+                      <div className="text-[9px] text-center font-semibold tracking-wide"
+                        style={{ color: '#e2e8f0', opacity: 0.95, whiteSpace: 'nowrap',
+                                 marginTop: '1px', padding: '0 4px', borderRadius: '3px',
+                                 background: 'rgba(4,10,16,0.88)' }}>
                         haute
                       </div>
                     </div>
@@ -558,24 +634,41 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
                 </>
               )}
 
-              {/* Connection lines */}
+              {/* Liaisons de la rangée — pointillés contrastés.
+                  Chaque segment est doublé : liseré sombre large + trait cyan fin,
+                  pour rester visible sur peau claire comme sur damier. */}
               {points.length >= 2 && (
-                <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ zIndex: 5 }}>
+                <svg className="absolute inset-0 w-full h-full pointer-events-none"
+                  style={{ zIndex: 5, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.9))' }}>
                   <line x1={`${(points[0].x / imageSize.width) * 100}%`}
                     y1={`${(points[0].y / imageSize.height) * 100}%`}
                     x2={`${(points[1].x / imageSize.width) * 100}%`}
                     y2={`${(points[1].y / imageSize.height) * 100}%`}
-                    stroke="var(--color-gold)" strokeOpacity="0.45" strokeWidth="1"
+                    stroke="rgba(4,10,16,0.9)" strokeWidth="3.4"
                     strokeDasharray="2 4" />
-                  {points.length === 3 && (
+                  <line x1={`${(points[0].x / imageSize.width) * 100}%`}
+                    y1={`${(points[0].y / imageSize.height) * 100}%`}
+                    x2={`${(points[1].x / imageSize.width) * 100}%`}
+                    y2={`${(points[1].y / imageSize.height) * 100}%`}
+                    stroke="var(--color-marker)" strokeOpacity="1" strokeWidth="1.7"
+                    strokeDasharray="2 4" />
+                  {points.length === 3 && (<>
                     <line x1={`${(points[1].x / imageSize.width) * 100}%`}
                       y1={`${(points[1].y / imageSize.height) * 100}%`}
                       x2={`${(points[2].x / imageSize.width) * 100}%`}
                       y2={`${(points[2].y / imageSize.height) * 100}%`}
-                      stroke="rgba(255, 255, 255, 0.7)" strokeWidth="1.2" strokeDasharray="3 3" />
-                  )}
+                      stroke="rgba(4,10,16,0.9)" strokeWidth="3.4"
+                      strokeDasharray="3 3" />
+                    <line x1={`${(points[1].x / imageSize.width) * 100}%`}
+                      y1={`${(points[1].y / imageSize.height) * 100}%`}
+                      x2={`${(points[2].x / imageSize.width) * 100}%`}
+                      y2={`${(points[2].y / imageSize.height) * 100}%`}
+                      stroke="var(--color-marker)" strokeOpacity="1" strokeWidth="1.7"
+                      strokeDasharray="3 3" />
+                  </>)}
                 </svg>
               )}
+
             </div>
           )
         })()}
@@ -591,25 +684,37 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
                 return (
                   <div key={i} className="absolute transform -translate-x-1/2 -translate-y-1/2"
                     style={{ left: `${leftPct}%`, top: `${topPct}%`, zIndex: 20 }}>
-                    <svg width="22" height="22" viewBox="0 0 22 22" className="mx-auto block"
-                      style={{ filter: 'drop-shadow(0 0 4px rgba(0,0,0,0.5))' }}>
-                      <circle cx="11" cy="11" r="9" fill="none" stroke="var(--color-gold)" strokeWidth="2" />
-                      <circle cx="11" cy="11" r="2.5" fill="var(--color-gold)" />
+                    <svg width="26" height="26" viewBox="0 0 26 26" className="mx-auto block"
+                      style={{ filter: 'drop-shadow(0 0 4px rgba(0,0,0,0.85))' }}>
+                      {/* Violet : le mode « sans clip » reste distinct du cyan du clip */}
+                      <circle cx="13" cy="13" r="10" fill="none" stroke="rgba(4,10,16,0.85)" strokeWidth="4" />
+                      <circle cx="13" cy="13" r="10" fill="none" stroke="#c084fc" strokeWidth="2" />
+                      <circle cx="13" cy="13" r="2.8" fill="rgba(4,10,16,0.9)" />
+                      <circle cx="13" cy="13" r="2" fill="#c084fc" />
                     </svg>
-                    <div className="text-[10px] text-center mt-1 font-bold px-1 rounded-sm"
-                      style={{ color: 'var(--color-gold)', background: 'rgba(10,10,12,0.6)' }}>
+                    <div className="text-[10px] text-center font-bold"
+                      style={{ color: '#f1f5f9', background: 'rgba(4,10,16,0.9)',
+                               borderRadius: '999px',
+                               padding: '1px 6px', marginTop: '2px' }}>
                       {i === 0 ? 'Pt 1' : 'Pt 2'}
                     </div>
                   </div>
                 )
               })}
               {noClipPoints.length === 2 && (
-                <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ zIndex: 5 }}>
+                <svg className="absolute inset-0 w-full h-full pointer-events-none"
+                  style={{ zIndex: 5, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.9))' }}>
                   <line x1={`${(noClipPoints[0].x / imageSize.width) * 100}%`}
                     y1={`${(noClipPoints[0].y / imageSize.height) * 100}%`}
                     x2={`${(noClipPoints[1].x / imageSize.width) * 100}%`}
                     y2={`${(noClipPoints[1].y / imageSize.height) * 100}%`}
-                    stroke="var(--color-gold)" strokeOpacity="0.55" strokeWidth="1.2"
+                    stroke="rgba(4,10,16,0.9)" strokeWidth="3.4"
+                    strokeDasharray="4 3" />
+                  <line x1={`${(noClipPoints[0].x / imageSize.width) * 100}%`}
+                    y1={`${(noClipPoints[0].y / imageSize.height) * 100}%`}
+                    x2={`${(noClipPoints[1].x / imageSize.width) * 100}%`}
+                    y2={`${(noClipPoints[1].y / imageSize.height) * 100}%`}
+                    stroke="#c084fc" strokeOpacity="1" strokeWidth="1.7"
                     strokeDasharray="4 3" />
                 </svg>
               )}
@@ -636,25 +741,76 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
           valeur, en petites capitales : trois colonnes de largeur égale, chiffres
           tabulaires pour qu'ils ne dansent pas d'un rendu à l'autre. */}
       {allPlaced && debugInfo && !autoFailed && (
-        <div className="flex border-t" style={{ borderColor: 'var(--color-border)' }}>
-          <div className="flex-1 px-3 py-2 text-center" style={{ borderRight: '1px solid var(--color-border)' }}>
-            <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>écart</div>
-            <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--color-gold)' }}>{markerSpacing},0 mm</div>
-          </div>
-          <div className="flex-1 px-3 py-2 text-center" style={{ borderRight: '1px solid var(--color-border)' }}>
-            <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>échelle</div>
-            <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--color-text)' }}>
-              {debugInfo.scalePxToMm ? debugInfo.scalePxToMm.toFixed(4) : '—'}
+        <>
+          <div className="flex border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <div className="flex-1 px-3 py-2 text-center" style={{ borderRight: '1px solid var(--color-border)' }}>
+              <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>écart</div>
+              <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--color-gold)' }}>{markerSpacing},0 mm</div>
+            </div>
+            <div className="flex-1 px-3 py-2 text-center" style={{ borderRight: '1px solid var(--color-border)' }}>
+              <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>échelle</div>
+              <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--color-text)' }}>
+                {debugInfo.scalePxToMm ? debugInfo.scalePxToMm.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="flex-1 px-3 py-2 text-center">
+              <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>roulis</div>
+              <div className="text-xs font-semibold mt-0.5"
+                style={{ color: Math.abs(debugInfo.clipRollDeg ?? 0) > 2 ? 'var(--color-red)' : 'var(--color-text)' }}>
+                {debugInfo.clipRollDeg != null ? `${debugInfo.clipRollDeg.toFixed(1)}°` : '—'}
+              </div>
             </div>
           </div>
-          <div className="flex-1 px-3 py-2 text-center">
-            <div className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>roulis</div>
-            <div className="text-xs font-semibold mt-0.5"
-              style={{ color: Math.abs(debugInfo.clipRollDeg ?? 0) > 2 ? 'var(--color-red)' : 'var(--color-text)' }}>
-              {debugInfo.clipRollDeg != null ? `${debugInfo.clipRollDeg.toFixed(1)}°` : '—'}
+
+          {/* CONTRÔLE DES MIRES — les quatre étalons du clip, mesurés sur les
+              mires détectées. À 5 mires, elles sont rétro-projetées dans le
+              plan du clip (homographie) : la mesure ne dépend plus de
+              l'inclinaison ni de l'échelle scalaire. À 3-4 mires, plan non
+              déterminé, repli sur l'échelle active. C'est la vérification qui
+              ne dépend d'aucun placement manuel : la réglette, elle, se place
+              au pixel d'écran près (~1 mm par 2 px), trop grossière pour
+              auditer 0,5 mm. Un écart > 1 % signale un appariement douteux ou
+              une mire hors rangée, pas le bruit de détection (mesuré < 0,1 %
+              après correction perspective). */}
+          {spanCheck && (
+            <div data-mire-check="1" className="border-t"
+              style={{ borderColor: 'var(--color-border)' }}>
+              <div className="flex items-center justify-between px-4 pt-2 pb-1 gap-2">
+                <span className="text-[8px] tracking-[0.12em] uppercase" style={{ color: 'var(--color-text-dim)' }}>
+                  Contrôle des mires
+                </span>
+                <span className="text-[10px] font-semibold whitespace-nowrap"
+                  title={spanCheck.method === 'homography'
+                    ? 'Mesures rétro-projetées dans le plan du clip : insensibles à l’inclinaison.'
+                    : 'Plan non déterminé (3 ou 4 mires) : mesures à l’échelle scalaire.'}
+                  style={{ color: SPAN_TONE_COLOR[spanCheck.tone] }}>
+                  {spanCheck.tone === 'ok'
+                    ? 'Étalons conformes'
+                    : `Écart max ${spanCheck.maxAbsDeviationPct.toFixed(2)} %`}
+                </span>
+              </div>
+              <div className="grid px-1 pb-1.5"
+                style={{ gridTemplateColumns: `repeat(${spanCheck.spans.length}, minmax(0, 1fr))` }}>
+                {spanCheck.spans.map((s, i) => (
+                  <div key={s.key} data-span={s.key}
+                    title={`${s.title} · attendu ${s.nominalMm.toFixed(2)} mm`}
+                    className="px-2 py-1 text-center"
+                    style={{ borderRight: i < spanCheck.spans.length - 1 ? '1px solid var(--color-border)' : 'none' }}>
+                    <div className="text-[8px] tracking-[0.08em] uppercase" style={{ color: 'var(--color-text-dim)' }}>
+                      {s.label}
+                    </div>
+                    <div className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--color-text)' }}>
+                      {s.mm.toFixed(2)} mm
+                    </div>
+                    <div className="text-[9px] font-medium tabular-nums" style={{ color: SPAN_TONE_COLOR[s.tone] }}>
+                      {formatDeviation(s.deviationPct)}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        </div>
+          )}
+        </>
       )}
 
       {/* Spacing + reset + debug */}
@@ -752,34 +908,4 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
       )}
     </div>
   )
-}
-
-function calculateScale(points, spacing = 50) {
-  // Calcul de la distance géométrique directe entre le repère Gauche (0) et le repère Droite (2)
-  const dTotal = Math.hypot(points[2].x - points[0].x, points[2].y - points[0].y)
-  
-  // L'échelle absolue en mm/pixel calculée sur les 100mm totaux du clip (spacing * 2)
-  const totalSpacingMm = spacing * 2
-  const finalScale = totalSpacingMm / dTotal
-
-  // Pour l'analyse de symétrie (rotation ou inclinaison de la tête du patient)
-  const d1 = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) // gauche -> centre
-  const d2 = Math.hypot(points[2].x - points[1].x, points[2].y - points[1].y) // centre -> droite
-  const ratio = Math.abs(d1 - d2) / ((d1 + d2) / 2)
-  const headRotationAngle = Math.round(ratio * 100)
-
-  // Qualité de centrage basée sur la symétrie
-  let poseAssessment = 'Excellente (Centrage 100%)'
-  if (headRotationAngle > 4) poseAssessment = 'Bonne (Légère inclinaison ' + headRotationAngle + '%)'
-  if (headRotationAngle > 10) poseAssessment = 'Correction requise (Tête tournée à ' + headRotationAngle + '%)'
-
-  return {
-    scalePxToMm: finalScale,
-    pixelDist1: Math.round(d1),
-    pixelDist2: Math.round(d2),
-    scaleVariation: 0, // Option chirurgicale demandée : 0% d'erreur sur l'échelle de mesure
-    headRotation: headRotationAngle,
-    poseAssessment: poseAssessment,
-    totalSpanMm: totalSpacingMm
-  }
 }

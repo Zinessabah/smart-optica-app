@@ -144,15 +144,19 @@ describe('CalibrationOverlay — pointage assisté', () => {
     fireEvent.pointerDown(stage, { clientX: 200, clientY: 300 })
     const svg = container.querySelector('[data-loupe] [data-reticle] svg')
     expect(svg).toBeTruthy()
-    // Le repère de CET écran : anneau or + croix à trou central (quatre branches).
+    // Le repère de CET écran : anneau accentué + croix à trou central (quatre branches).
     // Ce qui est protégé ici est l'IDENTITÉ du dessin — la loupe ne doit pas
     // afficher un autre réticule que celui posé sur la photo — et non une
     // géométrie figée : les valeurs suivent le dessin, elles ne le définissent pas.
-    // L'accent or est verrouillé au passage : c'est lui qui a remplacé les trois
-    // couleurs concurrentes (or/magenta/cyan) de l'ancien écran.
-    expect(svg.querySelector('circle').getAttribute('r')).toBe('9.5')
-    expect(svg.querySelector('circle').getAttribute('stroke')).toBe('var(--color-gold)')
-    expect(svg.querySelectorAll('line').length).toBe(4)
+    // L'accent cyan est verrouillé au passage : l'or se confondait avec la peau
+    // et le damier clair. L'anneau accentué est le deuxième cercle (le premier
+    // est son liseré sombre, qui garantit le contraste sur fond clair).
+    const circles = svg.querySelectorAll('circle')
+    expect(circles[0].getAttribute('r')).toBe('10')
+    expect(circles[1].getAttribute('stroke')).toBe('var(--color-marker)')
+    // Quatre branches, chacune doublée (liseré sombre + trait clair) pour rester
+    // visible sur peau claire comme sur damier sombre.
+    expect(svg.querySelectorAll('line').length).toBe(8)
   })
 
   it('la loupe reste AU-DESSUS du doigt, jamais sous la main', async () => {

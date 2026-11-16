@@ -49,12 +49,9 @@ export function calculateScale(points, spacingMm = 50) {
 }
 
 /**
- * Calcule les DP monoculaires par projection sur l'axe Centre Nez
- * @param {Object} leftEye - {x,y} côté gauche image = patient OD
- * @param {Object} rightEye - {x,y} côté droit image = patient OG
- * @param {Object} bridge - {x,y} centre du nez (haut du clip)
- * @param {number} scale - scalePxToMm
- * @returns {Object} { pdOD, pdOG, pdBinoc }
+ * Échelle validée : celle de la pose serveur tant que les mires n'ont pas été
+ * retouchées, sinon recalcul sur les 3 points de la rangée.
+ * @returns {Object|null} échelle + `source`
  */
 export function resolveValidatedCalibration(points, spacingMm = 50, detectedCalibration = null, manuallyAdjusted = false) {
   if (!points || points.length !== 3) return null
@@ -64,23 +61,38 @@ export function resolveValidatedCalibration(points, spacingMm = 50, detectedCali
   return { ...calculateScale(points, spacingMm), source: 'manual_validation' }
 }
 
-export function calculateMonocularPD(leftEye, rightEye, bridge, scale) {
+/**
+ * Calcule les DP monoculaires par projection sur l'axe Centre Nez
+ * @param {Object} leftEye - {x,y} côté gauche de l'IMAGE
+ * @param {Object} rightEye - {x,y} côté droit de l'IMAGE
+ * @param {Object} bridge - {x,y} centre du nez (haut du clip)
+ * @param {number} scale - scalePxToMm
+ * @param {{mirrored?:boolean}} [options] - `mirrored` : image retournée
+ *   (selfie). Le côté gauche de l'image est alors l'œil GAUCHE du patient.
+ * @returns {Object} { pdOD, pdOG, pdBinoc } — toujours indexés par côté PATIENT.
+ */
+export function calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored = false } = {}) {
   if (!leftEye || !rightEye || !bridge || !scale) {
     return { pdOD: null, pdOG: null, pdBinoc: null }
   }
 
-  // leftEye = côté gauche image = patient OD ; rightEye = côté droit image = patient OG.
+  // Repère de l'image → côté du patient. Sur une image NON retournée, le côté
+  // gauche de l'image est l'œil droit du patient (OD) ; sur un selfie, c'est son
+  // œil gauche (OG). Les DP renvoyées restent donc indexées par côté PATIENT.
+  const odEye = mirrored ? rightEye : leftEye
+  const ogEye = mirrored ? leftEye : rightEye
+
   // Les DP monoculaires sont mesurées SUR l’axe interpupillaire : le repère nasal
   // est d’abord projeté orthogonalement sur cet axe, afin qu’un décalage vertical
   // du marqueur ne gonfle pas artificiellement les distances.
-  const dx = rightEye.x - leftEye.x
-  const dy = rightEye.y - leftEye.y
+  const dx = ogEye.x - odEye.x
+  const dy = ogEye.y - odEye.y
   const axisLengthPx = Math.hypot(dx, dy)
   if (axisLengthPx <= 0) return { pdOD: null, pdOG: null, pdBinoc: null }
 
   const ux = dx / axisLengthPx
   const uy = dy / axisLengthPx
-  const bridgeProjectionPx = (bridge.x - leftEye.x) * ux + (bridge.y - leftEye.y) * uy
+  const bridgeProjectionPx = (bridge.x - odEye.x) * ux + (bridge.y - odEye.y) * uy
   if (bridgeProjectionPx < 0 || bridgeProjectionPx > axisLengthPx) {
     return { pdOD: null, pdOG: null, pdBinoc: null }
   }
@@ -90,6 +102,67 @@ export function calculateMonocularPD(leftEye, rightEye, bridge, scale) {
   const pdBinoc = Math.round(axisLengthPx * scale * 10) / 10
 
   return { pdOD, pdOG, pdBinoc }
+}
+
+/** Sources de pupilles, de la plus métrologique à la plus approximative. */
+const PUPIL_SOURCE_RANK = Object.freeze({
+  iris: 2,      // centres d'iris MediaPipe (backend)
+  contour: 1,   // points de contour oculaire (face-api / natif)
+  manual: 1,    // pointage manuel à la loupe
+  estimated: 0, // proportions / boîte englobante
+})
+
+/**
+ * Niveau de confiance réellement justifié par la chaîne de mesure.
+ *
+ * Aucun facteur empirique : on ne fait que constater ce que l'on sait de la
+ * mesure. Chaque cause de doute abaisse le niveau d'un cran ; le niveau le plus
+ * bas l'emporte. `non_calibree` reste réservé à l'absence totale d'échelle.
+ *
+ * @param {Object} [options]
+ * @param {Object|null} [options.calibration] - échelle + métadonnées de pose
+ * @param {'iris'|'contour'|'manual'|'estimated'} [options.pupilSource]
+ * @param {Array<{level:'ok'|'warn'|'bad'}>} [options.quality]
+ * @param {number|null} [options.markerCount] - nombre de mires du clip
+ * @returns {'haute'|'moyenne'|'faible'|'non_calibree'}
+ */
+export function resolveConfidence({
+  calibration = null,
+  pupilSource = 'manual',
+  quality = [],
+  markerCount = null,
+} = {}) {
+  if (!calibration?.scalePxToMm) return 'non_calibree'
+
+  let rang = 2 // 'haute'
+  const abaisser = (niveau) => { rang = Math.min(rang, niveau) }
+
+  // La pose serveur est la seule qui valide les mires ; une échelle
+  // reconstruite à la main reste exploitable mais moins vérifiée.
+  if (calibration.source !== 'backend_auto') abaisser(1)
+  // Sans orientation connue, les DP monoculaires OD/OG peuvent être inversées.
+  if (calibration.imageMirrored == null) abaisser(1)
+
+  const variation = Math.abs(Number(calibration.scaleVariation))
+  if (Number.isFinite(variation)) {
+    if (variation > 2.5) abaisser(0)
+    else if (variation > 1) abaisser(1)
+  }
+
+  const confianceServeur = Number(calibration.backendConfidence)
+  if (Number.isFinite(confianceServeur)
+      && confianceServeur > 0 && confianceServeur < 0.5) abaisser(1)
+
+  // À moins de 5 mires, pas d'auto-contrôle des mires hautes.
+  if (markerCount != null && markerCount < 5) abaisser(1)
+
+  const niveaux = quality.map((q) => q.level)
+  if (niveaux.includes('bad')) abaisser(0)
+  else if (niveaux.includes('warn')) abaisser(1)
+
+  abaisser(PUPIL_SOURCE_RANK[pupilSource] ?? 1)
+
+  return rang >= 2 ? 'haute' : rang === 1 ? 'moyenne' : 'faible'
 }
 
 /**
@@ -120,12 +193,16 @@ export function calculatePont(boxOG, boxOD, scale) {
  * Calcule les dimensions boxing (largeurs calibres, hauteurs montage)
  * @param {Object} boxOG - {x, y, width, height}
  * @param {Object} boxOD - {x, y, width, height}
- * @param {Object} leftEye - pupille OD (gauche image)
- * @param {Object} rightEye - pupille OG (droite image)
+ * @param {Object} leftEye - pupille côté gauche de l'IMAGE
+ * @param {Object} rightEye - pupille côté droit de l'IMAGE
  * @param {number} scale - scalePxToMm
+ * @param {{mirrored?:boolean}} [options] - `mirrored` : image retournée
  * @returns {Object} { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD }
+ *   ⚠️ Convention d'affichage historique : `hauteurMontageOG` porte la hauteur
+ *   du verre OD (gauche image) et inversement. `mirrored` échange les quatre
+ *   valeurs indexées par côté patient, sans toucher à `hauteurCalibre`.
  */
-export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale) {
+export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored = false } = {}) {
   if (!scale) return {
     largeurOD: null, largeurOG: null, hauteurCalibre: null,
     hauteurMontageOG: null, hauteurMontageOD: null
@@ -160,7 +237,18 @@ export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale
     hauteurCalibre = Math.round(boxOD.height * scale * 10) / 10
   }
 
-  return { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD }
+  // Image retournée : les quatre valeurs indexées par côté patient s'échangent.
+  // `hauteurCalibre` est une moyenne, donc inchangée.
+  if (!mirrored) {
+    return { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD }
+  }
+  return {
+    largeurOD: largeurOG,
+    largeurOG: largeurOD,
+    hauteurCalibre,
+    hauteurMontageOG: hauteurMontageOD,
+    hauteurMontageOD: hauteurMontageOG,
+  }
 }
 
 /**
@@ -198,25 +286,35 @@ export function mirrorBox(bridge, sourceBox) {
 }
 
 /**
- * Calcule toutes les mesures finales à partir de l'état complet
- * @param {Object} state - { imageSize, calibration, bridge, leftEye, rightEye, boxOG, boxOD }
- * @returns {Object} Mesures complètes + validation
+ * Vrai si l'écran facial possède tout le nécessaire pour valider une mesure.
+ * @param {Object} state - { calibration, leftEye, rightEye, bridge, boxOG, boxOD }
  */
-export function isFrontMeasurementReady({ calibration, leftEye, rightEye, bridge, boxOG, boxOD }) {
+export function isFrontMeasurementReady({ calibration, leftEye, rightEye, bridge, boxOG, boxOD, imageMirrored = false }) {
   const scale = calibration?.scalePxToMm
   if (!scale || !leftEye || !rightEye || !bridge || !boxOG || !boxOD) return false
   if (boxOG.width <= 0 || boxOG.height <= 0 || boxOD.width <= 0 || boxOD.height <= 0) return false
-  const monocular = calculateMonocularPD(leftEye, rightEye, bridge, scale)
+  const monocular = calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
   return monocular.pdOD != null && monocular.pdOG != null && calculatePont(boxOG, boxOD, scale) != null
 }
 
+/**
+ * Calcule toutes les mesures finales à partir de l'état complet.
+ * @param {Object} state - { imageSize, calibration, bridge, leftEye, rightEye,
+ *   boxOG, boxOD, imageMirrored, pupilSource, photoQuality, markerCount }
+ * @returns {Object} Mesures complètes + validation
+ */
 export function computeAllMeasurements(state) {
-  const { imageSize, calibration, bridge, leftEye, rightEye, boxOG, boxOD } = state
+  const {
+    imageSize, calibration, bridge, leftEye, rightEye, boxOG, boxOD,
+    imageMirrored = false, pupilSource = 'manual', photoQuality = [], markerCount = null,
+  } = state
 
   if (!imageSize) return null
 
   const scale = calibration?.scalePxToMm || null
-  const confiance = calibration?.confidence || 'non_calibree'
+  const confiance = scale
+    ? resolveConfidence({ calibration, pupilSource, quality: photoQuality, markerCount })
+    : 'non_calibree'
   const pontOk = !!bridge
   const pupilsOk = !!(leftEye && rightEye)
 
@@ -244,8 +342,9 @@ export function computeAllMeasurements(state) {
     }
   }
 
-  // DP
-  const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(leftEye, rightEye, bridge, scale)
+  // DP — indexées par côté PATIENT, même si l'image est retournée.
+  const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(
+    leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
 
   // Boxing
   const boxOGOk = boxOG && boxOG.width > 0 && boxOG.height > 0
@@ -257,12 +356,12 @@ export function computeAllMeasurements(state) {
 
   // Dimensions boxing
   const { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD } =
-    calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale)
+    calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored })
 
   return {
-    pd: pdBinoc || 0,
-    pdMonoculaireGauche: pdOG ?? 0,
-    pdMonoculaireDroit: pdOD ?? 0,
+    pd: pdBinoc,
+    pdMonoculaireGauche: pdOG,
+    pdMonoculaireDroit: pdOD,
     pont: pontMm,
     pontOk,
     pupilsOk,
@@ -272,8 +371,12 @@ export function computeAllMeasurements(state) {
     hauteurCalibre,
     hauteurMontageOG,
     hauteurMontageOD,
+    imageMirrored,
+    pupilSource,
     confiance,
-    methode: calibration ? 'calibration_monture_reference' : 'marquage_manuel',
+    methode: calibration.source === 'backend_auto'
+      ? 'calibration_monture_reference'
+      : 'calibration_manuelle',
     validation: validateMeasurements({
       pd: pdBinoc,
       pdMonoculaireGauche: pdOG,

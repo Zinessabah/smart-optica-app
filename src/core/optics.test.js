@@ -6,7 +6,8 @@ import {
   calculateBoxingDimensions,
   getDefaultBoxSize,
   mirrorBox,
-  computeAllMeasurements
+  computeAllMeasurements,
+  resolveConfidence
 } from './optics'
 import { validateMeasurements } from './validation'
 
@@ -138,6 +139,25 @@ describe('Optics Core Functions', () => {
       expect(result.pdOG).toBeCloseTo(25, 1)
       expect(result.pdBinoc).toBeCloseTo(50, 1)
     })
+
+    it('inverse OD/OG sur une image miroir, sans changer la DP binoculaire', () => {
+      // Image gauche = patient OG, image droite = patient OD.
+      const leftEye = { x: 300, y: 600 }
+      const rightEye = { x: 700, y: 600 }
+      const bridge = { x: 450, y: 600 }
+      const scale = 0.25
+
+      const normal = calculateMonocularPD(leftEye, rightEye, bridge, scale)
+      const miroir = calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: true })
+
+      // Normal : OD = 150 px, OG = 250 px. Miroir : l'inverse.
+      expect(normal.pdOD).toBe(37.5)
+      expect(normal.pdOG).toBe(62.5)
+      expect(miroir.pdOD).toBe(62.5)
+      expect(miroir.pdOG).toBe(37.5)
+      expect(miroir.pdBinoc).toBe(normal.pdBinoc)
+      expect(miroir.pdBinoc).toBe(100)
+    })
   })
 
   // --- calculatePont ---
@@ -221,6 +241,29 @@ describe('Optics Core Functions', () => {
       expect(result.hauteurMontageOG).toBe(15)
       expect(result.hauteurMontageOD).toBeNull()
     })
+
+    it('échange les côtés patient sur une image miroir', () => {
+      const boxOG = { x: 0, y: 0, width: 100, height: 60 }    // image gauche
+      const boxOD = { x: 150, y: 10, width: 120, height: 80 } // image droite
+      const leftEye = { x: 50, y: 0 }
+      const rightEye = { x: 170, y: 40 }
+      const scale = 0.5
+
+      const normal = calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale)
+      const miroir = calculateBoxingDimensions(
+        boxOG, boxOD, leftEye, rightEye, scale, { mirrored: true })
+
+      expect(normal.largeurOD).toBe(50)
+      expect(normal.largeurOG).toBe(60)
+      expect(normal.hauteurMontageOG).toBe(15)
+      expect(normal.hauteurMontageOD).toBe(5)
+
+      expect(miroir.largeurOD).toBe(normal.largeurOG)
+      expect(miroir.largeurOG).toBe(normal.largeurOD)
+      expect(miroir.hauteurMontageOG).toBe(normal.hauteurMontageOD)
+      expect(miroir.hauteurMontageOD).toBe(normal.hauteurMontageOG)
+      expect(miroir.hauteurCalibre).toBe(normal.hauteurCalibre)
+    })
   })
 
   // --- getDefaultBoxSize ---
@@ -268,11 +311,97 @@ describe('Optics Core Functions', () => {
     })
   })
 
+  // --- resolveConfidence ---
+  describe('resolveConfidence', () => {
+    const calibration = {
+      scalePxToMm: 0.25,
+      source: 'backend_auto',
+      imageMirrored: false,
+      nClipMarkers: 5,
+      scaleVariation: 0,
+      backendConfidence: 1,
+    }
+    const qualiteSaine = [{ level: 'ok' }, { level: 'ok' }]
+
+    it('non calibrée sans échelle', () => {
+      expect(resolveConfidence({ calibration: null })).toBe('non_calibree')
+      expect(resolveConfidence({ calibration: { source: 'backend_auto' } })).toBe('non_calibree')
+    })
+
+    it('haute : pose serveur, iris, 5 mires, photo saine, orientation connue', () => {
+      expect(resolveConfidence({
+        calibration,
+        pupilSource: 'iris',
+        quality: qualiteSaine,
+        markerCount: 5,
+      })).toBe('haute')
+    })
+
+    it('moyenne : calibration manuelle ou points de contour', () => {
+      expect(resolveConfidence({
+        calibration: { ...calibration, source: 'manual_validation' },
+        pupilSource: 'iris',
+        quality: qualiteSaine,
+        markerCount: 5,
+      })).toBe('moyenne')
+      expect(resolveConfidence({
+        calibration,
+        pupilSource: 'contour',
+        quality: qualiteSaine,
+        markerCount: 5,
+      })).toBe('moyenne')
+    })
+
+    it('moyenne : moins de 5 mires, variation > 1 %, ou contrôle en attente', () => {
+      expect(resolveConfidence({
+        calibration, pupilSource: 'iris', quality: qualiteSaine, markerCount: 3,
+      })).toBe('moyenne')
+      expect(resolveConfidence({
+        calibration: { ...calibration, scaleVariation: 1.5 },
+        pupilSource: 'iris', quality: qualiteSaine, markerCount: 5,
+      })).toBe('moyenne')
+      expect(resolveConfidence({
+        calibration, pupilSource: 'iris',
+        quality: [{ level: 'warn' }], markerCount: 5,
+      })).toBe('moyenne')
+    })
+
+    it('moyenne : orientation inconnue (OD/OG incertains)', () => {
+      expect(resolveConfidence({
+        calibration: { ...calibration, imageMirrored: null },
+        pupilSource: 'iris',
+        quality: qualiteSaine,
+        markerCount: 5,
+      })).toBe('moyenne')
+    })
+
+    it('faible : source estimée, contrôle en défaut ou variation > 2,5 %', () => {
+      expect(resolveConfidence({
+        calibration, pupilSource: 'estimated', quality: qualiteSaine, markerCount: 5,
+      })).toBe('faible')
+      expect(resolveConfidence({
+        calibration, pupilSource: 'iris',
+        quality: [{ level: 'bad' }], markerCount: 5,
+      })).toBe('faible')
+      expect(resolveConfidence({
+        calibration: { ...calibration, scaleVariation: 3 },
+        pupilSource: 'iris', quality: qualiteSaine, markerCount: 5,
+      })).toBe('faible')
+    })
+  })
+
   // --- computeAllMeasurements ---
   describe('computeAllMeasurements', () => {
     const mockState = {
       imageSize: { width: 2000, height: 1500 },
-      calibration: { scalePxToMm: 0.5, scaleVariation: 0, confidence: 'haute' },
+      calibration: {
+        scalePxToMm: 0.5, scaleVariation: 0, source: 'backend_auto',
+        imageMirrored: false, nClipMarkers: 5, backendConfidence: 1,
+      },
+      pupilSource: 'iris',
+      photoQuality: [],
+      markerCount: 5,
+      imageMirrored: false,
       bridge: { x: 1000, y: 600 },
       leftEye: { x: 800, y: 550 },
       rightEye: { x: 1200, y: 550 },
@@ -295,6 +424,29 @@ describe('Optics Core Functions', () => {
       expect(result.confiance).toBe('haute')
       expect(result.methode).toBe('calibration_monture_reference')
       expect(result.validation).toBeDefined()
+    })
+
+    it('ne remplace pas une DP non mesurée par zéro', () => {
+      const result = computeAllMeasurements({ ...mockState, bridge: null })
+      expect(result.pd).toBeNull()
+      expect(result.pdMonoculaireGauche).toBeNull()
+      expect(result.pdMonoculaireDroit).toBeNull()
+      expect(result.validation.issues.some(i => i.code === 'PD_BINOC_LOW')).toBe(false)
+    })
+
+    it('transmet le miroir au calcul et aux dimensions', () => {
+      const asymetrique = { ...mockState, bridge: { x: 900, y: 600 } }
+      const normal = computeAllMeasurements(asymetrique)
+      const miroir = computeAllMeasurements({ ...asymetrique, imageMirrored: true })
+
+      // Normal : OD (image gauche) = 50 mm, OG (image droite) = 150 mm.
+      expect(normal.pdMonoculaireDroit).toBeCloseTo(50, 1)
+      expect(normal.pdMonoculaireGauche).toBeCloseTo(150, 1)
+      // Miroir : les côtés patient s'inversent, la binoculaire ne bouge pas.
+      expect(miroir.pdMonoculaireDroit).toBeCloseTo(150, 1)
+      expect(miroir.pdMonoculaireGauche).toBeCloseTo(50, 1)
+      expect(miroir.pd).toBe(normal.pd)
+      expect(miroir.imageMirrored).toBe(true)
     })
 
     it('ne produit aucune valeur millimétrique sans calibration physique', () => {
@@ -348,15 +500,18 @@ describe('Optics Core Functions', () => {
       expect(result.issues.some(i => i.code === 'PD_BINOC_HIGH')).toBe(true)
     })
 
-    it('avertit si somme monoculaires ≠ binoculaire', () => {
+    it('ne signale pas une prétendue incohérence de somme (tautologique)', () => {
+      // Les DP monoculaires sont calculées sur le même axe que la binoculaire :
+      // leur somme vaut la binoculaire par construction. Un écart ne peut venir
+      // que de l'arrondi, jamais d'un défaut de mesure.
       const result = validateMeasurements({
         pd: 62,
         pdMonoculaireGauche: 35,
         pdMonoculaireDroit: 35
       })
-      expect(result.valid).toBe(true) // warning only
-      expect(result.level).toBe('warning')
-      expect(result.issues.some(i => i.code === 'PD_SUM_MISMATCH')).toBe(true)
+      expect(result.valid).toBe(true)
+      expect(result.level).toBe('ok')
+      expect(result.issues.some(i => i.code === 'PD_SUM_MISMATCH')).toBe(false)
     })
 
     it('rejette pont hors norme', () => {
@@ -372,7 +527,7 @@ describe('Optics Core Functions', () => {
     })
 
     it('gère seuils personnalisés', () => {
-      const custom = { PD_BINOC_MIN: 40, PD_BINOC_MAX: 80, PD_SUM_TOLERANCE: 5, PONT_MIN: 1, PONT_MAX: 50 }
+      const custom = { PD_BINOC_MIN: 40, PD_BINOC_MAX: 80, PONT_MIN: 1, PONT_MAX: 50 }
       const result = validateMeasurements({ pd: 45 }, custom)
       expect(result.valid).toBe(true)
     })

@@ -4,7 +4,7 @@ import BoxingRect from './BoxingRect'
 import PrecisionLoupe from './components/PrecisionLoupe'
 import MeasureRuler from './components/MeasureRuler'
 import { detectFace } from './core/faceDetection'
-import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, mirrorBox, resolveLensDiameter, DEFAULT_LENS_DIAMETER_MM, isFrontMeasurementReady } from './core/optics'
+import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, mirrorBox, resolveLensDiameter, DEFAULT_LENS_DIAMETER_MM, isFrontMeasurementReady, resolveConfidence } from './core/optics'
 // Contrôles objectifs (netteté relative, inclinaison, alignement) — à ne pas
 // confondre avec core/photoQuality.ts qui note la PRISE DE VUE (flou/exposition).
 import { eyeRegions, evaluatePhotoQuality, gridSharpness, blockSharpness } from './core/photoChecks'
@@ -14,6 +14,11 @@ const QUALITY_ICON = { ok: '✓', warn: '⚠️', bad: '✕' }
 const QUALITY_COLOR = { ok: 'var(--color-green)', warn: 'var(--color-gold)', bad: 'var(--color-red)' }
 
 export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, onRetake, initialLeftEye, initialRightEye, initialBridge }) {
+  // Le clip est le seul à savoir si la prise de vue est retournée (selfie). Sur
+  // une image miroir, le côté gauche de l'IMAGE est l'œil GAUCHE du patient.
+  const imageMirrored = calibration?.imageMirrored === true
+  const imageLeftLabel = imageMirrored ? 'OG' : 'OD'
+  const imageRightLabel = imageMirrored ? 'OD' : 'OG'
   const [imageSize, setImageSize] = useState(null)
   const [leftEye, setLeftEye] = useState(null)
   const [rightEye, setRightEye] = useState(null)
@@ -316,24 +321,64 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     )
   }
 
+  // ── Contrôles objectifs — aucun facteur correctif, uniquement des constats ──
+  // Netteté de la zone des yeux rapportée au bloc le plus net de la photo :
+  // critère RELATIF, donc indépendant de l'exposition et du niveau de détail.
+  const sharpnessRatio = (() => {
+    if (!imageGray || !imageGray.best || !leftEye || !rightEye || !imageSize) return null
+    const { s } = imageGray
+    const regions = eyeRegions(leftEye, rightEye, imageSize, { mmPerPx: calibration?.scalePxToMm })
+      .map((r) => ({ x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s }))
+    const scores = regions
+      .map((r) => blockSharpness(imageGray.gray, imageGray.w, imageGray.h, r))
+      .filter((v) => v > 0)
+    if (!scores.length) return null
+    return (scores.reduce((a, b) => a + b, 0) / scores.length) / imageGray.best
+  })()
+
+  const quality = evaluatePhotoQuality({ calibration, leftEye, rightEye, bridge, imageSize, sharpnessRatio })
+  const qualityIssues = quality.filter((c) => c.level !== 'ok').length
+
+  // Ce que la cascade a RÉELLEMENT produit : c'est ce qui fixe le plafond de
+  // confiance. Les centres d'iris MediaPipe sont métrologiques ; les points de
+  // contour d'œil et les proportions ne le sont pas.
+  const pupilSource = (() => {
+    const methode = detectDetail?.method
+    if (methode === 'provided') return 'iris'
+    if (methode === 'proportions') return 'estimated'
+    if (methode === 'native') return detectDetail?.quality === 'bbox' ? 'estimated' : 'contour'
+    if (methode === 'face-api') return 'contour'
+    return 'manual'
+  })()
+
   // --- Calculs (logique centralisée dans core/optics.js — testée) ---
   const result = (() => {
     if (!imageSize) return null
     // Échelle : exclusivement depuis la calibration backend
     const scale = calibration?.scalePxToMm || null
-    const confiance = calibration?.confidence || 'moyenne'
+    const confiance = resolveConfidence({
+      calibration,
+      pupilSource,
+      quality,
+      markerCount: calibration?.nClipMarkers ?? null,
+    })
     const pontOk = !!bridge
     const pupilsOk = !!(leftEye && rightEye)
 
-    // DP monoculaires + binoculaire — distance euclidienne (core)
-    const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(leftEye, rightEye, bridge, scale)
+    // DP monoculaires + binoculaire — distance euclidienne (core).
+    // `mirrored` garantit que les valeurs restent indexées par côté PATIENT.
+    const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(
+      leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
 
-    // Sans pont posé : repli historique = moitié de la DP binoculaire
+    // Sans pont posé : repli historique = moitié de la DP binoculaire, signalé
+    // comme une ESTIMATION et non comme une mesure.
     let monoOG = pdOG ?? null
     let monoOD = pdOD ?? null
+    let monoEstimation = false
     if (monoOG == null && monoOD == null && pdBinoc) {
       monoOG = Math.round((pdBinoc / 2) * 10) / 10
       monoOD = monoOG
+      monoEstimation = true
     }
 
     const boxOGOk = boxOG && boxOG.width > 0 && boxOG.height > 0
@@ -343,7 +388,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     // Pont (EIV) + dimensions boxing — core, testé
     const pontMm = calculatePont(boxOG, boxOD, scale)
     const { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD } =
-      calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale)
+      calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored })
 
     // Diamètre du verre à commander — 100% MANUEL, centré sur la PUPILLE (centre optique).
     // Ne dépend PAS du rectangle boxing : le Ø est une décision de l'opticien, centrée sur la
@@ -365,13 +410,22 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
       pontOk, pupilsOk, frameOk,
       largeurOG, largeurOD, hauteurCalibre, hauteurMontageOG, hauteurMontageOD,
       confiance,
-      methode: calibration ? 'calibration_monture_reference' : 'marquage_manuel',
+      imageMirrored: calibration?.imageMirrored ?? null,
+      pupilSource,
+      monoEstimation,
+      methode: !calibration
+        ? 'marquage_manuel'
+        : calibration.source === 'backend_auto'
+          ? 'calibration_monture_reference'
+          : 'calibration_manuelle',
       // Diamètre verre à commander — saisie manuelle seule (Ø retenu, pas de min théorique auto)
       lensDiameterOG, lensDiameterOD, diameterCommander,
     }
   })()
 
-  const measurementReady = isFrontMeasurementReady({ calibration, leftEye, rightEye, bridge, boxOG, boxOD })
+  const measurementReady = isFrontMeasurementReady({
+    calibration, leftEye, rightEye, bridge, boxOG, boxOD, imageMirrored,
+  })
 
   const confirm = async () => {
     if (!result) return
@@ -535,15 +589,20 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
   const detectLabel = (() => {
     const d = detectDetail
     if (faceDetectStatus !== 'success' || !d) return null
-    if (d.method === 'provided' || d.method === 'proportions') return null
+    if (d.method === 'proportions') return null // bandeau dédié plus bas
+    // Seuls les centres d'iris MediaPipe sont métrologiques. Les autres chemins
+    // donnent un point de CONTOUR d'œil, pas le centre pupillaire : on le dit.
+    if (d.method === 'provided') {
+      return { text: 'Pupilles : iris détectés (MediaPipe) — source métrologique', color: 'var(--color-green)', bg: 'rgba(34,197,94,0.10)', border: 'rgba(34,197,94,0.25)' }
+    }
     if (d.method === 'native' && d.quality === 'bbox') {
       return { text: 'Repères du navigateur par boîte englobante — approximatif, repositionnez-les', color: 'var(--color-gold)', bg: 'rgba(201,160,90,0.12)', border: 'rgba(201,160,90,0.25)' }
     }
     if (d.method === 'native') {
-      return { text: 'Détection : repères du navigateur', color: '#22c55e', bg: 'rgba(34,197,94,0.10)', border: 'rgba(34,197,94,0.25)' }
+      return { text: 'Contour de l’œil (navigateur) — à vérifier à la loupe', color: 'var(--color-gold)', bg: 'rgba(201,160,90,0.12)', border: 'rgba(201,160,90,0.25)' }
     }
     if (d.method === 'face-api') {
-      return { text: `Détection : face-api${d.score != null ? ` · ${d.score.toFixed(2)}` : ''}`, color: '#22c55e', bg: 'rgba(34,197,94,0.10)', border: 'rgba(34,197,94,0.25)' }
+      return { text: `Contour de l’œil (face-api${d.score != null ? ` · ${d.score.toFixed(2)}` : ''}) — à vérifier`, color: 'var(--color-gold)', bg: 'rgba(201,160,90,0.12)', border: 'rgba(201,160,90,0.25)' }
     }
     return null
   })()
@@ -564,7 +623,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     ))[0]
   }, [nextMarkerId, bridge, leftEye, rightEye])
   const AIM_COLOR = { bridge: BRIDGE_COLOR, left: PUPIL_L_COLOR, right: PUPIL_R_COLOR }
-  const AIM_LABEL = { bridge: 'Nez', left: 'OD', right: 'OG' }
+  const AIM_LABEL = { bridge: 'Nez', left: imageLeftLabel, right: imageRightLabel }
 
   // Pose effective du premier repère manquant, dans l'ordre du travail réel.
   // AUCUN test de verrou : un repère absent ne peut pas être « verrouillé », et
@@ -626,24 +685,6 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     return
   }, [toImageCoords, assistActive, placeAt, aimTargetAt])
 
-  // ── Contrôles objectifs — aucun facteur correctif, uniquement des constats ──
-  // Netteté de la zone des yeux rapportée au bloc le plus net de la photo :
-  // critère RELATIF, donc indépendant de l'exposition et du niveau de détail.
-  const sharpnessRatio = (() => {
-    if (!imageGray || !imageGray.best || !leftEye || !rightEye || !imageSize) return null
-    const { s } = imageGray
-    const regions = eyeRegions(leftEye, rightEye, imageSize, { mmPerPx: calibration?.scalePxToMm })
-      .map((r) => ({ x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s }))
-    const scores = regions
-      .map((r) => blockSharpness(imageGray.gray, imageGray.w, imageGray.h, r))
-      .filter((v) => v > 0)
-    if (!scores.length) return null
-    return (scores.reduce((a, b) => a + b, 0) / scores.length) / imageGray.best
-  })()
-
-  const quality = evaluatePhotoQuality({ calibration, leftEye, rightEye, bridge, imageSize, sharpnessRatio })
-  const qualityIssues = quality.filter((c) => c.level !== 'ok').length
-
   // Réticule du repère — SOURCE UNIQUE : il habille le repère posé sur la photo ET
   // la loupe, qui l'affiche grossi du même facteur que l'image. Deux formes différentes
   // pour le même point (croix dans la loupe, cercle sur la photo) étaient déroutantes :
@@ -666,7 +707,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
       const id = dragMarker.markerId
       pos = { bridge, left: leftEye, right: rightEye }[id]
       color = id === 'bridge' ? BRIDGE_COLOR : id === 'left' ? PUPIL_L_COLOR : PUPIL_R_COLOR
-      label = id === 'bridge' ? 'Nez' : id === 'left' ? 'OD' : 'OG'
+      label = id === 'bridge' ? 'Nez' : id === 'left' ? imageLeftLabel : imageRightLabel
     }
     if (!pos) return null
     return (
@@ -841,10 +882,10 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
         <span className="text-[10px] font-medium mr-0.5" style={{ color: 'var(--color-text-muted)' }}>Repères :</span>
         {[
           { key: 'bridge', label: 'Pont', color: BRIDGE_COLOR, value: bridge },
-          { key: 'left', label: 'OD', color: PUPIL_L_COLOR, value: leftEye },
-          { key: 'right', label: 'OG', color: PUPIL_R_COLOR, value: rightEye },
-          { key: 'boxOG', label: 'Box OD', color: BOX_COLOR, value: boxOG },
-          { key: 'boxOD', label: 'Box OG', color: BOX_COLOR, value: boxOD },
+          { key: 'left', label: imageLeftLabel, color: PUPIL_L_COLOR, value: leftEye },
+          { key: 'right', label: imageRightLabel, color: PUPIL_R_COLOR, value: rightEye },
+          { key: 'boxOG', label: imageMirrored ? 'Box OG' : 'Box OD', color: BOX_COLOR, value: boxOG },
+          { key: 'boxOD', label: imageMirrored ? 'Box OD' : 'Box OG', color: BOX_COLOR, value: boxOD },
         ].map(({ key, label, color, value }) => {
           const locked = isLocked(key)
           const isBox = key === 'boxOG' || key === 'boxOD'
@@ -940,9 +981,9 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
             }}>
               {/* Boxing rectangles render via BoxingRect (which handles its own letterboxing) */}
               <BoxingRect rect={boxOG} imageSize={imageSize} toImageCoords={toImageCoords}
-                onChange={setBoxOG} active={activeMarker === 'boxOG'} locked={isLocked('boxOG')} color={BOX_COLOR} label="VOD" containerRef={containerRef} />
+                onChange={setBoxOG} active={activeMarker === 'boxOG'} locked={isLocked('boxOG')} color={BOX_COLOR} label={imageMirrored ? 'VOG' : 'VOD'} containerRef={containerRef} />
               <BoxingRect rect={boxOD} imageSize={imageSize} toImageCoords={toImageCoords}
-                onChange={setBoxOD} active={activeMarker === 'boxOD'} locked={isLocked('boxOD')} color={BOX_COLOR} label="VOG" containerRef={containerRef} />
+                onChange={setBoxOD} active={activeMarker === 'boxOD'} locked={isLocked('boxOD')} color={BOX_COLOR} label={imageMirrored ? 'VOD' : 'VOG'} containerRef={containerRef} />
 
               {/* Cercles diamètre verre à commander — 1 par verre, centrés sur la pupille, rayon dragable.
                   Rayon "glacé" à l'activation : indépendant du déplacement des marqueurs OD/OG. */}
@@ -981,8 +1022,8 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
               {/* Bridge markers */}
               {bridge && renderCrossMarkerSimple(bridge, BRIDGE_COLOR, 'Nez', activeMarker === 'bridge', 'bridge')}
               {/* Eye markers */}
-              {leftEye && renderCrossMarkerSimple(leftEye, PUPIL_L_COLOR, 'OD', activeMarker === 'left', 'left')}
-              {rightEye && renderCrossMarkerSimple(rightEye, PUPIL_R_COLOR, 'OG', activeMarker === 'right', 'right')}
+              {leftEye && renderCrossMarkerSimple(leftEye, PUPIL_L_COLOR, imageLeftLabel, activeMarker === 'left', 'left')}
+              {rightEye && renderCrossMarkerSimple(rightEye, PUPIL_R_COLOR, imageRightLabel, activeMarker === 'right', 'right')}
 
               {/* Loupe de précision — visible pendant le drag d'un repère */}
               {renderLoupe(dr, assistActive && aim && aim.target
@@ -1009,8 +1050,9 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
                 // Source unique : le panneau live affiche exactement les valeurs du moteur métier.
                 const formatMm = (value) => value == null ? '—' : Number(value).toFixed(1)
                 const dp = formatMm(result?.pd)
-                const dpd = formatMm(result?.pdMonoculaireDroit)
-                const dpg = formatMm(result?.pdMonoculaireGauche)
+                const estimation = result?.monoEstimation ? ' (est.)' : ''
+                const dpd = formatMm(result?.pdMonoculaireDroit) + estimation
+                const dpg = formatMm(result?.pdMonoculaireGauche) + estimation
                 const pont = formatMm(result?.pont)
                 const hCal = formatMm(result?.hauteurCalibre)
                 const lCalG = formatMm(result?.largeurOG)

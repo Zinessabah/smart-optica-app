@@ -11,8 +11,6 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
   const validation = (() => {
     const issues = []
     const pd = measurements.pd
-    const pdOG = measurements.pdMonoculaireGauche
-    const pdOD = measurements.pdMonoculaireDroit
     const pont = measurements.pont
 
     // DP binoculaire : normale entre 50mm et 75mm (adulte)
@@ -21,12 +19,8 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
       else if (pd > 75) issues.push('DP binoculaire anormalement haute (> 75mm)')
     }
 
-    // DP monoculaires : somme ≈ DP binoculaire
-    if (pdOG != null && pdOD != null && pd != null) {
-      const sum = pdOG + pdOD
-      const diff = Math.abs(sum - pd)
-      if (diff > 3) issues.push(`Somme des monoculaires (${sum}mm) incohérente avec la DP (${pd}mm)`)
-    }
+    // ⚠️ Pas de contrôle « somme des monoculaires = binoculaire » : les deux
+    // sont calculées sur le même axe, donc l'égalité est vraie par construction.
 
     // Pont : valeurs réalistes (10-30mm)
     if (pont != null && (pont < 5 || pont > 40)) {
@@ -36,7 +30,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
     return {
       valid: issues.length === 0,
       issues,
-      level: issues.length === 0 ? 'ok' : issues.some(i => i.includes('incohérente')) ? 'warning' : 'error',
+      level: issues.length === 0 ? 'ok' : 'error',
     }
   })()
   const getConfianceColor = (level) => {
@@ -51,8 +45,9 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
   const getConfianceLabel = (level) => {
     switch (level) {
       case 'haute': return 'Précision clinique ✓'
-      case 'moyenne': return 'Bonne précision'
+      case 'moyenne': return 'Précision standard'
       case 'faible': return 'Estimation — à vérifier'
+      case 'non_calibree': return 'Non calibrée'
       default: return level
     }
   }
@@ -60,6 +55,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
   const getMethodeLabel = (methode) => {
     switch (methode) {
       case 'calibration_monture_reference': return 'Calibration par monture de référence'
+      case 'calibration_manuelle': return 'Calibration manuelle (3 mires)'
       case 'marquage_manuel': return 'Marquage manuel'
       default: return methode
     }
@@ -244,18 +240,18 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
     <div class="dp-main">
       <div class="label">Distance Pupillaire Binoculaire</div>
       <div class="value">${measurements.pd}<span class="unit">mm</span></div>
-      <div class="conf">Précision clinique ✓</div>
+      <div class="conf" style="color:${getConfianceColor(measurements.confiance)}">● ${getConfianceLabel(measurements.confiance)}</div>
       <div style="font-size:10px;color:#555;margin-top:4px">${date} · ${heure}</div>
     </div>
 
     <div class="grid">
       <div class="box">
         <div class="val">${measurements.pdMonoculaireGauche}<span style="font-size:14px;color:#555">mm</span></div>
-        <div class="lbl">Œil Gauche (OG)${measurements.pontPlace ? ' · Pont → OG' : ''}</div>
+        <div class="lbl">Œil Gauche (OG)${measurements.pontPlace ? ' · Pont → OG' : ''}${measurements.monoEstimation ? ' · estimation' : ''}</div>
       </div>
       <div class="box">
         <div class="val">${measurements.pdMonoculaireDroit}<span style="font-size:14px;color:#555">mm</span></div>
-        <div class="lbl">Œil Droit (OD)${measurements.pontPlace ? ' · Pont → OD' : ''}</div>
+        <div class="lbl">Œil Droit (OD)${measurements.pontPlace ? ' · Pont → OD' : ''}${measurements.monoEstimation ? ' · estimation' : ''}</div>
       </div>
     </div>
 
@@ -291,6 +287,8 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
 
     <div class="meta">
       <div><strong>Méthode :</strong> ${getMethodeLabel(measurements.methode)}</div>
+      ${measurements.imageMirrored === true
+        ? '<div>Orientation : selfie — côtés OD/OG corrigés</div>' : ''}
       <div style="color:${getConfianceColor(measurements.confiance)}">
         ● ${getConfianceLabel(measurements.confiance)}
       </div>
@@ -419,6 +417,9 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
               <div className="text-2xl font-semibold" style={{ color: '#b45309' }}>
                 {measurements.pdMonoculaireGauche}
                 <span className="text-sm ml-1" style={{ color: '#9ca3af' }}>mm</span>
+                {measurements.monoEstimation && (
+                  <span className="text-[10px] ml-1" style={{ color: '#b45309' }}>(est.)</span>
+                )}
               </div>
               {measurements.pontPlace && (
                 <div className="text-[9px] mt-0.5" style={{ color: '#15803d' }}>Pont → OG</div>
@@ -429,6 +430,9 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
               <div className="text-2xl font-semibold" style={{ color: '#1d4ed8' }}>
                 {measurements.pdMonoculaireDroit}
                 <span className="text-sm ml-1" style={{ color: '#9ca3af' }}>mm</span>
+                {measurements.monoEstimation && (
+                  <span className="text-[10px] ml-1" style={{ color: '#b45309' }}>(est.)</span>
+                )}
               </div>
               {measurements.pontPlace && (
                 <div className="text-[9px] mt-0.5" style={{ color: '#15803d' }}>Pont → OD</div>
@@ -585,6 +589,11 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
         <p className="text-xs" style={{ color: 'var(--color-text-dim)' }}>
           Méthode : {getMethodeLabel(measurements.methode)} · La mesure est indicative
         </p>
+        {measurements.imageMirrored === true && (
+          <p className="text-[10px] mt-1" style={{ color: 'var(--color-text-dim)' }}>
+            Photo selfie — côtés OD/OG corrigés d’après le clip
+          </p>
+        )}
       </div>
     </div>
   )
