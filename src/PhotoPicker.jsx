@@ -28,7 +28,7 @@ function analyzeDataUrlQuality(dataUrl) {
   })
 }
 
-export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = 'face' }) {
+export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = 'face', hint = null }) {
   const [mode, setMode] = useState(initialMode || null) // null=sélection, 'camera', 'upload'
   const [error, setError] = useState(null)
   const fileInputRef = useRef(null)
@@ -89,7 +89,9 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
             <Upload size={28} style={{ color: 'var(--color-gold)' }} />
           </div>
           <p className="text-base font-medium mb-1" style={{ color: 'var(--color-text)' }}>Télécharger une photo</p>
-          <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>Photo du visage avec la monture de référence</p>
+          <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+            {hint || 'Photo du visage avec la monture de référence'}
+          </p>
           {error && (
             <div className="rounded-xl px-3 py-2 mt-3 flex items-start gap-2 text-xs w-full max-w-sm"
               style={{ background: 'var(--color-red-bg)', color: 'var(--color-red)', borderColor: 'rgba(255,107,107,0.25)' }}>

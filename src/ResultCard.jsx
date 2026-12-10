@@ -1,18 +1,12 @@
-import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check, ScanFace, Glasses } from 'lucide-react'
+import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check } from 'lucide-react'
 import { useState } from 'react'
 import { saveMeasurement } from './services/measurements'
 import { selectPdfPhoto, buildPdfPhotoList } from './core/pdfPhotos'
 import { getFrameAdvice } from './core/frameAdvice'
+import { MORPHO_CONFIDENCE } from './core/morphology'
+import RealityAugmented from './components/RealityAugmented'
 
 const cardStyle = { background: 'var(--color-card)', border: '1px solid var(--color-border)' }
-
-// Libellés et couleurs du niveau de confiance de la morphologie. La confiance
-// finale combine la pose de tête ET la stabilité de la classification.
-const MORPHO_CONFIDENCE = {
-  haute: { label: 'Haute', color: '#15803d' },
-  moyenne: { label: 'Moyenne', color: '#b45309' },
-  faible: { label: 'Faible', color: '#dc2626' },
-}
 
 export default function ResultCard({ measurements, imageUrl, profileImageUrl, faceMorphology = null, onRetake }) {
   const inputStyle = { background: 'var(--color-bg)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }
@@ -416,86 +410,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
         </div>
 
         {/* ══ RÉALITÉ AUGMENTÉE — avant les mesures cliniques ══ */}
-        <div className="rounded-2xl px-4 py-4 mb-5" data-ar-section="1"
-          style={{ background: 'linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%)', border: '1px solid #e9d5ff' }}>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: '#f3e8ff' }}>
-              <ScanFace size={16} style={{ color: '#7c3aed' }} />
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: '#7c3aed' }}>
-                Réalité augmentée
-              </div>
-              <div className="text-[10px]" style={{ color: '#6b7280' }}>
-                Morphologie du visage — lecture indicative
-              </div>
-            </div>
-          </div>
-
-          {faceMorphology && faceMorphology.shape !== 'indeterminee' ? (
-            <>
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <div className="text-[9px] uppercase tracking-wide" style={{ color: '#9ca3af' }}>
-                    Forme détectée
-                  </div>
-                  <div className="text-2xl font-bold" style={{ color: '#111827' }}>
-                    {faceMorphology.label}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[9px] uppercase tracking-wide" style={{ color: '#9ca3af' }}>
-                    Confiance
-                  </div>
-                  <div className="text-xs font-semibold" style={{ color: morphoConf.color }}>
-                    {morphoConf.label}
-                  </div>
-                </div>
-              </div>
-              {morphoRatios && (
-                <div className="mt-2 text-[10px]" style={{ color: '#6b7280' }}>
-                  Longueur/largeur {Number(morphoRatios.length_width).toFixed(2)}
-                  {' · '}Mâchoire/joues {Number(morphoRatios.jaw_cheek).toFixed(2)}
-                  {' · '}Front/joues {Number(morphoRatios.forehead_cheek).toFixed(2)}
-                </div>
-              )}
-              {frameAdvice.favor.length > 0 && (
-                <div className="mt-3 pt-3" style={{ borderTop: '1px solid #e9d5ff' }}>
-                  <div className="flex items-center gap-1.5 mb-1.5">
-                    <Glasses size={12} style={{ color: '#7c3aed' }} />
-                    <span className="text-[9px] uppercase tracking-wide font-bold" style={{ color: '#7c3aed' }}>
-                      Formes de montures conseillées
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {frameAdvice.favor.map((item) => (
-                      <span key={item.key} className="px-2 py-1 rounded-full text-[10px] font-medium"
-                        style={{ background: '#f3e8ff', color: '#6d28d9', border: '1px solid #e9d5ff' }}>
-                        {item.label}
-                      </span>
-                    ))}
-                  </div>
-                  {frameAdvice.avoid.length > 0 && (
-                    <div className="mt-2 text-[10px]" style={{ color: '#9ca3af' }}>
-                      À éviter : {frameAdvice.avoid.map((i) => i.label).join(' · ')}
-                    </div>
-                  )}
-                  <div className="mt-1 text-[10px] italic" style={{ color: '#6b7280' }}>
-                    {frameAdvice.why}
-                  </div>
-                </div>
-              )}
-              <div className="mt-2 text-[9px]" style={{ color: '#9ca3af' }}>
-                Indicatif — ne remplace pas l'essayage. Aucune mesure clinique n'est modifiée.
-              </div>
-            </>
-          ) : (
-            <div className="text-xs" style={{ color: '#6b7280' }}>
-              {faceMorphology?.reason || 'Morphologie non déterminée — reprendre la photo de face, tête droite.'}
-            </div>
-          )}
-        </div>
+        <RealityAugmented morphology={faceMorphology} className="mb-5" />
 
         {/* Validation banner */}
         {!validation.valid && (

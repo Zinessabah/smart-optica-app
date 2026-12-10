@@ -1,10 +1,11 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Ruler, Camera, Upload, History, ArrowLeft } from 'lucide-react'
+import { Ruler, Camera, Upload, History, ArrowLeft, ScanFace } from 'lucide-react'
 import PhotoPicker from './PhotoPicker'
 import ProfileMeasure from './ProfileMeasure'
 import CalibrationOverlay from './CalibrationOverlay'
 import PupilMarker from './PupilMarker'
 import ResultCard from './ResultCard'
+import RealityAugmentedPage from './pages/RealityAugmentedPage'
 import { analyzeImage, checkHealth } from './services/api'
 import AuthScreen from './components/AuthScreen'
 import HistoryPage from './pages/HistoryPage'
@@ -14,7 +15,7 @@ import { readCaptureIds, loadCapturePair } from './core/captureBridge'
 import { isNativeApp, requestNativePhotos } from './core/nativeBridge'
 
 // ── Écran d'accueil simplifié ──
-function HomeScreen({ onStart, onHistory }) {
+function HomeScreen({ onStart, onHistory, onRealityAugmented }) {
   /**
    * Bouton « Prendre 2 photos ».
    *
@@ -69,6 +70,20 @@ function HomeScreen({ onStart, onHistory }) {
           </div>
           <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Télécharger 2 photos</span>
           <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>Face + Profil depuis la galerie</span>
+        </div>
+      </button>
+
+      <button onClick={onRealityAugmented} className={card}
+        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
+        <div className="flex flex-col items-center py-10 px-6" style={{ minHeight: 150 }}>
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
+            style={{ background: 'rgba(124,58,237,0.12)' }}>
+            <ScanFace size={24} style={{ color: '#7c3aed' }} />
+          </div>
+          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Réalité augmentée</span>
+          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
+            Forme du visage & montures conseillées
+          </span>
         </div>
       </button>
 
@@ -316,7 +331,15 @@ export default function App() {
       <main className={`flex-1 w-full px-4 py-4 animate-fade-in ${step === 'home' && view !== 'history' ? '' : 'max-w-2xl mx-auto'}`}>
         {view === 'history' && <HistoryPage onBackToHome={() => setView('home')} />}
 
-        {step === 'home' && view !== 'history' && <HomeScreen onStart={handleStart} onHistory={() => setView('history')} />}
+        {step === 'home' && view !== 'history' && (
+          <HomeScreen
+            onStart={handleStart}
+            onHistory={() => setView('history')}
+            onRealityAugmented={() => setStep('ar')}
+          />
+        )}
+
+        {step === 'ar' && <RealityAugmentedPage onBack={() => setStep('home')} />}
 
         {step === 'photo' && (
           <div className="space-y-4">
