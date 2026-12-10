@@ -3,25 +3,44 @@
 // À appliquer dans la console Tailscale : Access Controls → Edit.
 // Ce fichier n'est PAS appliqué automatiquement par l'application.
 //
-// Principe : l'opticien ne doit atteindre QUE l'application (ports 5173 et
-// 5177). L'interface d'administration (5174), l'API directe (8000) et SSH
-// restent réservés à l'administrateur du serveur.
+// Principe : chaque appareil porte un tag. Le tailnet est en refus par défaut :
+// un appareil sans tag autorisé n'atteint RIEN. L'opticien ne peut atteindre
+// que l'application (5173 et 5177) ; l'administration, l'API directe et SSH
+// restent réservés aux appareils de Driss.
 //
 // Prérequis :
 //   - le serveur porte le tag tag:smartoptica-server ;
-//   - l'appareil de l'opticien porte le tag tag:smartoptica-opticien ;
-//   - les appareils d'administration portent le tag tag:smartoptica-admin.
-// Le tag d'un appareil s'attribue dans Machines → Edit ACL tags.
-// L'opticien ne doit PAS être administrateur du tailnet.
+//   - le MacBook, l'iPad et le téléphone de Driss portent leurs tags ;
+//   - l'appareil de l'opticien porte tag:opticien ;
+//   - l'opticien n'est PAS administrateur du tailnet.
+//
+// Le tag s'attribue dans Machines → Edit ACL tags. Appliquer un tag à un
+// appareil peut demander une ré-authentification : à faire avant la livraison.
+//
+// Voir docs/ACCES_RESEAU.md pour l'approbation des appareils, l'expiration des
+// clés, le pare-feu et les tests.
 
 {
   "tagOwners": {
-    "tag:smartoptica-server":   ["autogroup:admin"],
-    "tag:smartoptica-opticien": ["autogroup:admin"],
-    "tag:smartoptica-admin":    ["autogroup:admin"]
+    "tag:smartoptica-server": ["autogroup:admin"],
+    "tag:driss-macbook":      ["autogroup:admin"],
+    "tag:driss-ipad":         ["autogroup:admin"],
+    "tag:driss-phone":        ["autogroup:admin"],
+    "tag:opticien":           ["autogroup:admin"]
   },
 
   "acls": [
+    // ── Appareils de Driss : application + admin + API + SSH ─────────────
+    {
+      "action": "accept",
+      "src": [
+        "tag:driss-macbook",
+        "tag:driss-ipad",
+        "tag:driss-phone"
+      ],
+      "dst": ["tag:smartoptica-server:5173,5177,5174,8000,22"]
+    },
+
     // ── Opticien : application uniquement ────────────────────────────────
     // 5173 = front (dev/build), 5177 = preview du build figé.
     // Le proxy Vite transmet /api vers localhost:8000 : le port 8000 n'a pas
@@ -30,24 +49,19 @@
     // règle explicite pour cet appareil — le navigateur, lui, n'en a pas besoin.
     {
       "action": "accept",
-      "src": ["tag:smartoptica-opticien"],
+      "src": ["tag:opticien"],
       "dst": ["tag:smartoptica-server:5173,5177"]
-    },
-
-    // ── Administration : application + admin + API + SSH ─────────────────
-    {
-      "action": "accept",
-      "src": ["tag:smartoptica-admin"],
-      "dst": ["tag:smartoptica-server:5173,5177,5174,8000,22"]
     }
   ],
 
-  // Facultatif : Tailscale SSH. À supprimer si Tailscale SSH n'est pas activé
-  // sur le serveur. L'opticien n'a jamais de règle SSH.
+  // SSH réservé au MacBook de Driss. L'iPad et le téléphone n'en ont pas
+  // besoin. ⚠️ Ce bloc ne s'applique qu'à Tailscale SSH : avec OpenSSH
+  // classique, l'ACL ne filtre pas le port 22. Voir docs/ACCES_RESEAU.md.
+  // Supprimer ce bloc si Tailscale SSH n'est pas activé sur le serveur.
   "ssh": [
     {
       "action": "accept",
-      "src": ["tag:smartoptica-admin"],
+      "src": ["tag:driss-macbook"],
       "dst": ["tag:smartoptica-server"],
       "users": ["driss"]
     }
