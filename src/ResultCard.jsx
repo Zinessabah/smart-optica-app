@@ -1,11 +1,19 @@
-import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check } from 'lucide-react'
+import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check, ScanFace } from 'lucide-react'
 import { useState } from 'react'
 import { saveMeasurement } from './services/measurements'
 import { selectPdfPhoto, buildPdfPhotoList } from './core/pdfPhotos'
 
 const cardStyle = { background: 'var(--color-card)', border: '1px solid var(--color-border)' }
 
-export default function ResultCard({ measurements, imageUrl, profileImageUrl, onRetake }) {
+// Libellés et couleurs du niveau de confiance de la morphologie. La confiance
+// finale combine la pose de tête ET la stabilité de la classification.
+const MORPHO_CONFIDENCE = {
+  haute: { label: 'Haute', color: '#15803d' },
+  moyenne: { label: 'Moyenne', color: '#b45309' },
+  faible: { label: 'Faible', color: '#dc2626' },
+}
+
+export default function ResultCard({ measurements, imageUrl, profileImageUrl, faceMorphology = null, onRetake }) {
   const inputStyle = { background: 'var(--color-bg)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }
   // --- Validation des mesures ---
   const validation = (() => {
@@ -41,6 +49,9 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
       default: return '#9ca3af'
     }
   }
+
+  const morphoConf = MORPHO_CONFIDENCE[faceMorphology?.confidence] || MORPHO_CONFIDENCE.faible
+  const morphoRatios = faceMorphology?.ratios || null
 
   const getConfianceLabel = (level) => {
     switch (level) {
@@ -177,6 +188,26 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
     const date = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
     const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
+    // Bloc « Réalité augmentée » — même contenu que la carte imprimée, placé
+    // AVANT les mesures cliniques dans le document HTML de secours.
+    const morphoHtml = faceMorphology && faceMorphology.shape !== 'indeterminee'
+      ? `<div class="card">
+    <div class="section-title">Réalité augmentée — morphologie du visage</div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px">
+      <div>
+        <div style="font-size:10px;color:#6b7280;text-transform:uppercase">Forme détectée</div>
+        <div style="font-size:22px;font-weight:600;color:#111827">${faceMorphology.label}</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:10px;color:#6b7280;text-transform:uppercase">Confiance</div>
+        <div style="font-size:12px;font-weight:600;color:${morphoConf.color}">${morphoConf.label}</div>
+      </div>
+    </div>
+    ${morphoRatios ? `<div style="font-size:10px;color:#6b7280;margin-top:6px">Longueur/largeur ${Number(morphoRatios.length_width).toFixed(2)} · Mâchoire/joues ${Number(morphoRatios.jaw_cheek).toFixed(2)} · Front/joues ${Number(morphoRatios.forehead_cheek).toFixed(2)}</div>` : ''}
+    <div style="font-size:9px;color:#9ca3af;margin-top:6px">Indicatif — ne remplace pas l'essayage. Aucune mesure clinique n'est modifiée.</div>
+  </div>`
+      : ''
+
     const html = `<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -235,6 +266,8 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
     }
     return photosHtml
   })() : ''}
+
+  ${morphoHtml}
 
   <div class="card">
     <div class="dp-main">
@@ -325,7 +358,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
       const faceBlob = await toBlob(selectPdfPhoto(measurements.annotatedImageUrl, imageUrl)) || (imageUrl ? await (await fetch(imageUrl)).blob() : null)
       const profileBlob = profileImageUrl ? await (await fetch(profileImageUrl)).blob() : null
       await saveMeasurement({
-        results: measurements,
+        results: faceMorphology ? { ...measurements, faceMorphology } : measurements,
         patientName: client.name || measurements.patientName || '',
         patientPhone: client.phone,
         patientEmail: client.email,
@@ -372,6 +405,62 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, on
         </h3>
         <div className="text-[10px] mb-4" style={{ color: '#9ca3af' }}>
           Smart Optica · {new Date().toLocaleDateString('fr-FR')}
+        </div>
+
+        {/* ══ RÉALITÉ AUGMENTÉE — avant les mesures cliniques ══ */}
+        <div className="rounded-2xl px-4 py-4 mb-5" data-ar-section="1"
+          style={{ background: 'linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%)', border: '1px solid #e9d5ff' }}>
+          <div className="flex items-center gap-2 mb-3">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: '#f3e8ff' }}>
+              <ScanFace size={16} style={{ color: '#7c3aed' }} />
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: '#7c3aed' }}>
+                Réalité augmentée
+              </div>
+              <div className="text-[10px]" style={{ color: '#6b7280' }}>
+                Morphologie du visage — lecture indicative
+              </div>
+            </div>
+          </div>
+
+          {faceMorphology && faceMorphology.shape !== 'indeterminee' ? (
+            <>
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[9px] uppercase tracking-wide" style={{ color: '#9ca3af' }}>
+                    Forme détectée
+                  </div>
+                  <div className="text-2xl font-bold" style={{ color: '#111827' }}>
+                    {faceMorphology.label}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[9px] uppercase tracking-wide" style={{ color: '#9ca3af' }}>
+                    Confiance
+                  </div>
+                  <div className="text-xs font-semibold" style={{ color: morphoConf.color }}>
+                    {morphoConf.label}
+                  </div>
+                </div>
+              </div>
+              {morphoRatios && (
+                <div className="mt-2 text-[10px]" style={{ color: '#6b7280' }}>
+                  Longueur/largeur {Number(morphoRatios.length_width).toFixed(2)}
+                  {' · '}Mâchoire/joues {Number(morphoRatios.jaw_cheek).toFixed(2)}
+                  {' · '}Front/joues {Number(morphoRatios.forehead_cheek).toFixed(2)}
+                </div>
+              )}
+              <div className="mt-2 text-[9px]" style={{ color: '#9ca3af' }}>
+                Indicatif — ne remplace pas l'essayage. Aucune mesure clinique n'est modifiée.
+              </div>
+            </>
+          ) : (
+            <div className="text-xs" style={{ color: '#6b7280' }}>
+              {faceMorphology?.reason || 'Morphologie non déterminée — reprendre la photo de face, tête droite.'}
+            </div>
+          )}
         </div>
 
         {/* Validation banner */}

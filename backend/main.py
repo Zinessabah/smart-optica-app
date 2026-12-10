@@ -25,6 +25,9 @@ from itertools import combinations
 # tests/test_clip_geometry.py) — source unique des cotes.
 import clip_geometry as clip
 
+# Morphologie du visage — aide esthétique indicative, jamais une mesure clinique.
+from face_shape import analyse_face_shape, pose_from_matrix
+
 from lateral import (
     LATERAL_MARKER_SPACING_MM,
     pair_is_plausible,
@@ -170,7 +173,9 @@ base_options = python.BaseOptions(model_asset_path=model_path)
 options = vision.FaceLandmarkerOptions(
     base_options=base_options,
     output_face_blendshapes=False,
-    output_facial_transformation_matrixes=False,
+    # Nécessaire à la morphologie : la matrice donne yaw/pitch/roll, donc la
+    # porte de qualité « tête de face » avant de classer une forme.
+    output_facial_transformation_matrixes=True,
     num_faces=1,
     min_face_detection_confidence=0.5,
 )
@@ -189,6 +194,9 @@ class AnalyzeResult(BaseModel):
     landmarks_count: int = 0
     interPupillaryPx: Optional[float] = None
     interPupillaryMm: Optional[float] = None
+    # Morphologie du visage (ovale, ronde, carrée…) — aide esthétique, avec
+    # niveau de confiance et mention indicative. None si non calculable.
+    face_shape: Optional[dict] = None
 
 
 class CalibrationResult(BaseModel):
@@ -1641,6 +1649,22 @@ async def analyze(file: UploadFile = File(...)):
         {"x": round((face_cx + spacing) * w), "y": round(clip_y * h)},
     ]
 
+    # ── Morphologie du visage (aide esthétique, jamais une mesure) ──
+    # La pose vient de la matrice MediaPipe ; si elle manque, le module reste
+    # prudent (confiance « moyenne ») au lieu d'inventer une orientation.
+    pose = None
+    try:
+        matrices = getattr(result, "facial_transformation_matrixes", None)
+        if matrices:
+            pose = pose_from_matrix(matrices[0])
+    except Exception:
+        pose = None
+    try:
+        face_shape = analyse_face_shape(landmarks, w, h, pose=pose)
+    except Exception as exc:
+        log.warning("Morphologie du visage indisponible: %s", exc)
+        face_shape = None
+
     return AnalyzeResult(
         width=w, height=h,
         face_detected=True,
@@ -1651,6 +1675,7 @@ async def analyze(file: UploadFile = File(...)):
         landmarks_count=count,
         interPupillaryPx=round(abs(right_eye["x"] - left_eye["x"])),
         interPupillaryMm=None,  # non mesuré ici (valeur de référence 63mm retirée)
+        face_shape=face_shape,
     )
 
 

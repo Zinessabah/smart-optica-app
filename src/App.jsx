@@ -391,6 +391,7 @@ export default function App() {
             measurements={measurements}
             imageUrl={imageData}
             profileImageUrl={profileImageUrl}
+            faceMorphology={faceData?.face_shape || null}
             onRetake={handleReset}
           />
         )}
