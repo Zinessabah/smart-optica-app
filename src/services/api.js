@@ -4,6 +4,23 @@
  */
 
 import { fetchWithTimeout, LONG_TIMEOUT_MS } from '../core/http'
+
+/**
+ * Construit une erreur lisible à partir d'une réponse HTTP en échec.
+ * Le backend renvoie le plus souvent `{detail: "..."}` : le message doit
+ * remonter jusqu'à l'écran au lieu d'un « API error: 422 » opaque.
+ */
+async function apiError(res, label) {
+  let message = `${label} : ${res.status}`
+  try {
+    const body = await res.json()
+    if (body?.detail) message = body.detail
+  } catch { /* réponse non JSON */ }
+  const err = new Error(message)
+  err.status = res.status
+  return err
+}
+
 export async function analyzeCalibration(imageBlob) {
   const formData = new FormData()
   formData.append('file', imageBlob, 'photo.jpg')
@@ -35,9 +52,26 @@ export async function analyzeImage(imageBlob) {
     body: formData,
   }, LONG_TIMEOUT_MS)
 
-  if (!res.ok) {
-    throw new Error(`API error: ${res.status}`)
-  }
+  if (!res.ok) throw await apiError(res, 'Analyse de la photo')
+
+  return res.json()
+}
+
+/**
+ * Analyse MORPHOLOGIQUE seule — parcours « Réalité augmentée ».
+ * Endpoint distinct de /api/analyze : pas de seuil métrologique de 2000 px,
+ * puisqu'aucune mesure clinique n'est produite. Une capture webcam suffit.
+ */
+export async function analyzeFaceShape(imageBlob) {
+  const formData = new FormData()
+  formData.append('file', imageBlob, 'face.jpg')
+
+  const res = await fetchWithTimeout('/api/analyze-face', {
+    method: 'POST',
+    body: formData,
+  }, LONG_TIMEOUT_MS)
+
+  if (!res.ok) throw await apiError(res, 'Analyse du visage')
 
   return res.json()
 }

@@ -28,7 +28,7 @@ function analyzeDataUrlQuality(dataUrl) {
   })
 }
 
-export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = 'face', hint = null }) {
+export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = 'face', hint = null, minLongSide = null }) {
   const [mode, setMode] = useState(initialMode || null) // null=sélection, 'camera', 'upload'
   const [error, setError] = useState(null)
   const fileInputRef = useRef(null)
@@ -54,7 +54,14 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
       // ne pourra jamais tenir la précision demandée. Le serveur applique la même
       // règle sur les octets reçus — c'est lui qui fait foi.
       const { width, height } = await readImageSize(dataUrl)
-      const tropPetite = resolutionError(width, height, kind)
+      // `minLongSide` sert au parcours « Réalité augmentée », qui n'est pas
+      // métrologique : 640 px suffisent à MediaPipe, alors que le centrage
+      // clinique exige 2000 px (photo faciale) ou 2600 px (profil).
+      const tropPetite = minLongSide
+        ? (Math.max(width || 0, height || 0) < minLongSide
+            ? `Résolution insuffisante : ${width}×${height}. Le grand côté doit faire au moins ${minLongSide} px.`
+            : null)
+        : resolutionError(width, height, kind)
       if (tropPetite) {
         setError(tropPetite)
         e.target.value = ''
@@ -72,7 +79,7 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
       setError(err.message)
     }
     e.target.value = ''
-  }, [onCapture, readFile, kind])
+  }, [onCapture, readFile, kind, minLongSide])
 
   // Webcam
   if (mode === 'camera') {

@@ -199,6 +199,19 @@ class AnalyzeResult(BaseModel):
     face_shape: Optional[dict] = None
 
 
+class FaceShapeResult(BaseModel):
+    """Réponse de l'endpoint morphologie seule (Réalité augmentée).
+
+    Volontairement séparé de `AnalyzeResult` : cet endpoint ne fait aucune
+    mesure clinique et n'applique donc pas le seuil de résolution métrologique
+    de 2000 px. Une photo de webcam 1920×1080 suffit.
+    """
+    width: int
+    height: int
+    face_detected: bool
+    face_shape: Optional[dict] = None
+
+
 class CalibrationResult(BaseModel):
     width: int
     height: int
@@ -1606,6 +1619,33 @@ async def analyze_calibration(file: UploadFile = File(...)):
     )
 
 
+# Seuil de l'analyse MORPHOLOGIQUE seule. Il n'a rien de métrologique : il
+# écarte seulement une image trop petite pour que MediaPipe place ses 478
+# points. Le seuil clinique de 2000 px reste appliqué par /api/analyze.
+MIN_LONG_SIDE_MORPHOLOGY = 640
+
+
+def _face_shape_from_result(result, w: int, h: int) -> Optional[dict]:
+    """Morphologie à partir d'un résultat MediaPipe déjà calculé.
+
+    La pose vient de la matrice 4×4 ; si elle manque, `analyse_face_shape`
+    reste prudent. Toute erreur est absorbée : la morphologie est une aide
+    d'affichage, elle ne doit jamais faire échouer l'analyse principale.
+    """
+    pose = None
+    try:
+        matrices = getattr(result, "facial_transformation_matrixes", None)
+        if matrices:
+            pose = pose_from_matrix(matrices[0])
+    except Exception:
+        pose = None
+    try:
+        return analyse_face_shape(result.face_landmarks[0], w, h, pose=pose)
+    except Exception as exc:
+        log.warning("Morphologie du visage indisponible: %s", exc)
+        return None
+
+
 @app.post("/api/analyze", response_model=AnalyzeResult)
 async def analyze(file: UploadFile = File(...)):
     """Analyse une photo de visage → retourne pupilles, nez, calibration estimée."""
@@ -1650,20 +1690,7 @@ async def analyze(file: UploadFile = File(...)):
     ]
 
     # ── Morphologie du visage (aide esthétique, jamais une mesure) ──
-    # La pose vient de la matrice MediaPipe ; si elle manque, le module reste
-    # prudent (confiance « moyenne ») au lieu d'inventer une orientation.
-    pose = None
-    try:
-        matrices = getattr(result, "facial_transformation_matrixes", None)
-        if matrices:
-            pose = pose_from_matrix(matrices[0])
-    except Exception:
-        pose = None
-    try:
-        face_shape = analyse_face_shape(landmarks, w, h, pose=pose)
-    except Exception as exc:
-        log.warning("Morphologie du visage indisponible: %s", exc)
-        face_shape = None
+    face_shape = _face_shape_from_result(result, w, h)
 
     return AnalyzeResult(
         width=w, height=h,
@@ -1676,6 +1703,40 @@ async def analyze(file: UploadFile = File(...)):
         interPupillaryPx=round(abs(right_eye["x"] - left_eye["x"])),
         interPupillaryMm=None,  # non mesuré ici (valeur de référence 63mm retirée)
         face_shape=face_shape,
+    )
+
+
+@app.post("/api/analyze-face", response_model=FaceShapeResult)
+async def analyze_face(file: UploadFile = File(...)):
+    """Analyse MORPHOLOGIQUE seule — parcours « Réalité augmentée ».
+
+    Aucune mesure clinique, donc aucun seuil métrologique de 2000 px : une
+    photo de webcam (1920×1080) ou une photo de téléphone recadrée suffit.
+    Le seuil de 640 px évite seulement de faire tourner MediaPipe sur une
+    vignette inutilisable.
+    """
+    contents = await file.read()
+    img = decode_image(contents)
+    h, w, _ = img.shape
+
+    if max(w, h) < MIN_LONG_SIDE_MORPHOLOGY:
+        raise HTTPException(
+            422,
+            f"Résolution insuffisante pour l'analyse du visage : {w}×{h}. "
+            f"Le grand côté doit faire au moins {MIN_LONG_SIDE_MORPHOLOGY} px.",
+        )
+
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+    result = await run_in_threadpool(_heavy, landmarker.detect, mp_img)
+
+    if not result.face_landmarks:
+        return FaceShapeResult(width=w, height=h, face_detected=False)
+
+    return FaceShapeResult(
+        width=w, height=h,
+        face_detected=True,
+        face_shape=_face_shape_from_result(result, w, h),
     )
 
 

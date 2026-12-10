@@ -10,7 +10,7 @@ import { ArrowLeft, Loader2, AlertTriangle, Camera, ScanFace, Home } from 'lucid
 import PhotoPicker from '../PhotoPicker'
 import RealityAugmented from '../components/RealityAugmented'
 import FaceShapeOverlay from '../components/FaceShapeOverlay'
-import { analyzeImage } from '../services/api'
+import { analyzeFaceShape } from '../services/api'
 
 export default function RealityAugmentedPage({ onBack }) {
   const [imageUrl, setImageUrl] = useState(null)
@@ -24,7 +24,7 @@ export default function RealityAugmentedPage({ onBack }) {
     setMorphology(null)
     try {
       const blob = await (await fetch(url)).blob()
-      const result = await analyzeImage(blob)
+      const result = await analyzeFaceShape(blob)
       if (!result?.face_detected) {
         setError("Aucun visage détecté. Reprends la photo de face, tête droite, sans masque.")
         return
@@ -34,8 +34,13 @@ export default function RealityAugmentedPage({ onBack }) {
         return
       }
       setMorphology(result.face_shape)
-    } catch {
-      setError("Analyse indisponible. Vérifie que le serveur est joignable, puis réessaie.")
+    } catch (e) {
+      // Un 422/400 du serveur porte un message utile (résolution, format…) :
+      // on l'affiche tel quel. Un échec réseau, lui, reste générique.
+      const serveur = e?.status || e?.name === 'RequestTimeoutError'
+      setError(serveur
+        ? e.message
+        : "Analyse indisponible. Vérifie que le serveur est joignable, puis réessaie.")
     } finally {
       setLoading(false)
     }
@@ -82,6 +87,7 @@ export default function RealityAugmentedPage({ onBack }) {
             onCapture={handleCapture}
             onCancel={onBack}
             kind="face"
+            minLongSide={640}
             hint="Photo de face, tête droite, sans masque"
           />
         </>
