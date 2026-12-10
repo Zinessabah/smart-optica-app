@@ -37,6 +37,7 @@ backend/smartoptica.db
 *.db.bak*
 *.env.bak*
 backend/uploads/
+backend/data/
 certs/
 dist-admin/
 admin/dist/

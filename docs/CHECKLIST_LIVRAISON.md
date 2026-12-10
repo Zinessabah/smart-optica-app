@@ -79,6 +79,10 @@ ssh <SERVEUR>                              # doit échouer
 
 - [ ] Sauvegarde **quotidienne** de PostgreSQL **et** de `backend/uploads`,
       ensemble, dans la même archive logique.
+- [ ] Inclure `backend/data/morphology_feedback.jsonl` : labels de
+      morphologie (ratios, pose, forme détectée/corrigée), **sans photo ni
+      identité patient**. Si ces labels servent à améliorer le modèle, le
+      consentement et l'accord de l'opticien sont nécessaires.
 - [ ] Chiffrement de la sauvegarde.
 - [ ] Support distinct du serveur (disque externe, autre machine, stockage
       chiffré).

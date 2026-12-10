@@ -11,3 +11,20 @@ export const MORPHO_CONFIDENCE = Object.freeze({
   moyenne: { label: 'Moyenne', color: '#b45309' },
   faible: { label: 'Faible', color: '#dc2626' },
 })
+
+/** Libellés des formes, alignés sur `LABELS` côté backend. */
+export const FACE_SHAPE_LABELS = Object.freeze({
+  ovale: 'Ovale',
+  ronde: 'Ronde',
+  carree: 'Carrée',
+  rectangulaire: 'Rectangulaire',
+  coeur: 'Cœur',
+  losange: 'Losange',
+  triangle: 'Triangle',
+  indeterminee: 'Non déterminée',
+})
+
+/** Formes proposées à la correction : on ne propose pas « indéterminée ». */
+export const FACE_SHAPE_KEYS = Object.freeze([
+  'ovale', 'ronde', 'carree', 'rectangulaire', 'coeur', 'losange', 'triangle',
+])

@@ -3,7 +3,7 @@
  * Utilise le proxy Vite pour contacter le backend Python.
  */
 
-import { fetchWithTimeout, LONG_TIMEOUT_MS } from '../core/http'
+import { fetchWithTimeout, LONG_TIMEOUT_MS, SHORT_TIMEOUT_MS } from '../core/http'
 
 /**
  * Construit une erreur lisible à partir d'une réponse HTTP en échec.
@@ -72,6 +72,29 @@ export async function analyzeFaceShape(imageBlob) {
   }, LONG_TIMEOUT_MS)
 
   if (!res.ok) throw await apiError(res, 'Analyse du visage')
+
+  return res.json()
+}
+
+/**
+ * Enregistre la forme confirmée/corrigée par l'opticien.
+ * Payload volontairement minimal : ratios, pose, forme détectée et corrigée.
+ * Aucune photo ni identité patient.
+ */
+export async function sendMorphologyFeedback(payload) {
+  const token = typeof window !== 'undefined'
+    ? window.localStorage.getItem('so_token')
+    : null
+  const res = await fetchWithTimeout('/api/morphology-feedback', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  }, SHORT_TIMEOUT_MS)
+
+  if (!res.ok) throw await apiError(res, 'Enregistrement de la forme')
 
   return res.json()
 }

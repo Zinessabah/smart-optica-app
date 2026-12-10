@@ -5,15 +5,20 @@ POST /api/analyze  →  reçoit une image, retourne les coordonnées des repère
 """
 
 import io
+import json
 import logging
+import math
 import threading
+import uuid
+from datetime import datetime, timezone
+
 import numpy as np
 import cv2
-from fastapi import FastAPI, File, UploadFile, HTTPException, Form, Request
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from typing import Dict, Optional
+from typing import Dict, Optional, Literal
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
@@ -112,7 +117,7 @@ log = logging.getLogger("smart-optica")
 app = FastAPI(title="Smart Optica API", version="1.0.0")
 
 # Auth multi-utilisateurs (JWT + PostgreSQL)
-from auth import router as auth_router  # noqa: E402
+from auth import router as auth_router, get_current_user  # noqa: E402
 from admin import admin as admin_router  # noqa: E402
 from measurements import measurements_router  # noqa: E402
 # Pont de collecte de l'application Android (`ma.smartoptica.levelcam`).
@@ -210,6 +215,22 @@ class FaceShapeResult(BaseModel):
     height: int
     face_detected: bool
     face_shape: Optional[dict] = None
+
+
+class MorphologyFeedbackIn(BaseModel):
+    """Retour d'expérience de l'opticien sur la forme détectée.
+
+    Aucune photo, aucune identité patient : uniquement les ratios, la pose,
+    la forme détectée et la forme corrigée. Le fichier produit sert à
+    recalibrer les seuils sur des labels réels.
+    """
+    source: Literal["ar", "result"] = "ar"
+    detected_shape: str
+    corrected_shape: str
+    confidence: Optional[str] = None
+    stability: Optional[int] = None
+    ratios: Optional[dict] = None
+    pose: Optional[dict] = None
 
 
 class CalibrationResult(BaseModel):
@@ -1738,6 +1759,85 @@ async def analyze_face(file: UploadFile = File(...)):
         face_detected=True,
         face_shape=_face_shape_from_result(result, w, h),
     )
+
+
+# ── Retours de morphologie (labels de calibration) ──────────────────────────
+# Fichier append-only, sans photo ni identité patient : ratios, pose, forme
+# détectée, forme corrigée. Il sert à recalibrer les seuils sur des labels
+# réels ; il est volontairement séparé de la base des mesures.
+FEEDBACK_SHAPES = {
+    "ovale", "ronde", "carree", "rectangulaire",
+    "coeur", "losange", "triangle", "indeterminee",
+}
+FEEDBACK_RATIO_KEYS = (
+    "length_width", "jaw_cheek", "forehead_cheek",
+    "lower_jaw_cheek", "chin_angle_deg",
+)
+FEEDBACK_POSE_KEYS = ("yaw_deg", "pitch_deg", "roll_deg")
+
+FEEDBACK_PATH = os.environ.get(
+    "MORPHOLOGY_FEEDBACK_PATH",
+    os.path.join(os.path.dirname(__file__), "data", "morphology_feedback.jsonl"),
+)
+FEEDBACK_LOCK = threading.Lock()
+
+
+def _feedback_floats(raw, keys) -> dict:
+    """Ne garde que des nombres finis, arrondis, pour les clés attendues."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in keys:
+        try:
+            value = float(raw.get(key))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            out[key] = round(value, 4)
+    return out
+
+
+def _append_morphology_feedback(record: dict) -> None:
+    directory = os.path.dirname(FEEDBACK_PATH)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with FEEDBACK_LOCK:
+        with open(FEEDBACK_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+@app.post("/api/morphology-feedback", status_code=201)
+async def morphology_feedback(payload: MorphologyFeedbackIn,
+                              _user=Depends(get_current_user)):
+    """Enregistre la forme confirmée ou corrigée par l'opticien.
+
+    Authentifié, mais sans identité patient ni photo : seuls les ratios et la
+    correction sont conservés. Le fichier est local au serveur.
+    """
+    if (payload.detected_shape not in FEEDBACK_SHAPES
+            or payload.corrected_shape not in FEEDBACK_SHAPES):
+        raise HTTPException(422, "Forme de visage inconnue")
+    if payload.confidence is not None and payload.confidence not in {
+            "haute", "moyenne", "faible"}:
+        raise HTTPException(422, "Niveau de confiance inconnu")
+    if payload.stability is not None and not (0 <= payload.stability <= 20):
+        raise HTTPException(422, "Stabilité hors plage")
+
+    record = {
+        "schema_version": 1,
+        "id": str(uuid.uuid4()),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source": payload.source,
+        "detected_shape": payload.detected_shape,
+        "corrected_shape": payload.corrected_shape,
+        "confirmed": payload.corrected_shape == payload.detected_shape,
+        "confidence": payload.confidence,
+        "stability": payload.stability,
+        "ratios": _feedback_floats(payload.ratios, FEEDBACK_RATIO_KEYS),
+        "pose": _feedback_floats(payload.pose, FEEDBACK_POSE_KEYS),
+    }
+    await run_in_threadpool(_append_morphology_feedback, record)
+    return {"ok": True, "id": record["id"], "confirmed": record["confirmed"]}
 
 
 def detect_temple_angle(image: np.ndarray, roi_x0: int, roi_x1: int, roi_y0: int, roi_y1: int) -> Optional[float]:

@@ -127,7 +127,7 @@ export default function RealityAugmentedPage({ onBack }) {
             </div>
           )}
 
-          {!loading && morphology && <RealityAugmented morphology={morphology} />}
+          {!loading && morphology && <RealityAugmented morphology={morphology} source="ar" />}
 
           <div className="flex gap-3">
             <button onClick={resetPhoto}

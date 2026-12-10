@@ -88,6 +88,9 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
+        // Le retour de calibration (« Confirmer ou corriger la forme ») est un
+        // outil interne : il ne doit pas apparaître sur le PDF patient.
+        ignoreElements: (node) => node?.dataset?.morphologyFeedback === '1',
       })
 
       const measureImgData = measureCanvas.toDataURL('image/png')
@@ -410,7 +413,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
         </div>
 
         {/* ══ RÉALITÉ AUGMENTÉE — avant les mesures cliniques ══ */}
-        <RealityAugmented morphology={faceMorphology} imageUrl={imageUrl} className="mb-5" />
+        <RealityAugmented morphology={faceMorphology} imageUrl={imageUrl} source="result" className="mb-5" />
 
         {/* Validation banner */}
         {!validation.valid && (
