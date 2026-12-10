@@ -120,6 +120,38 @@ export function eyeRegions(leftEye, rightEye, imageSize, { mmPerPx = null, windo
 }
 
 /**
+ * Luminance moyenne d'un rectangle d'une image en niveaux de gris.
+ * Retourne `null` si le rectangle ne contient aucun pixel exploitable.
+ */
+export function meanLuminance(gray, w, h, rect) {
+  if (!gray || !w || !h || !rect) return null
+  const x0 = Math.max(0, Math.floor(rect.x))
+  const y0 = Math.max(0, Math.floor(rect.y))
+  const x1 = Math.min(w, Math.ceil(rect.x + rect.width))
+  const y1 = Math.min(h, Math.ceil(rect.y + rect.height))
+  let sum = 0, n = 0
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      sum += gray[y * w + x]
+      n++
+    }
+  }
+  return n ? sum / n : null
+}
+
+/**
+ * Luminance moyenne de plusieurs régions (les deux yeux, par exemple).
+ * Sert uniquement à décider si la loupe doit renforcer le contraste : ce n'est
+ * pas une mesure et cela ne modifie aucune coordonnée.
+ */
+export function meanLuminanceRegions(gray, w, h, regions) {
+  const values = (regions || [])
+    .map((r) => meanLuminance(gray, w, h, r))
+    .filter((v) => v != null)
+  return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
+}
+
+/**
  * Netteté relative de la zone des yeux.
  * @returns {{eye:number, best:number, ratio:number|null}}
  */

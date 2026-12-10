@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { ChevronLeft, RotateCcw, ZoomIn, Camera, Check, Loader2, AlertTriangle, Table2 } from 'lucide-react'
+import { ChevronLeft, RotateCcw, ZoomIn, Camera, Check, Loader2, AlertTriangle, Table2, Contrast } from 'lucide-react'
 import BoxingRect from './BoxingRect'
 import PrecisionLoupe from './components/PrecisionLoupe'
 import MeasureRuler from './components/MeasureRuler'
@@ -7,11 +7,16 @@ import { detectFace } from './core/faceDetection'
 import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, mirrorBox, resolveLensDiameter, DEFAULT_LENS_DIAMETER_MM, isFrontMeasurementReady, resolveConfidence } from './core/optics'
 // Contrôles objectifs (netteté relative, inclinaison, alignement) — à ne pas
 // confondre avec core/photoQuality.ts qui note la PRISE DE VUE (flou/exposition).
-import { eyeRegions, evaluatePhotoQuality, gridSharpness, blockSharpness } from './core/photoChecks'
+import { eyeRegions, evaluatePhotoQuality, gridSharpness, blockSharpness, meanLuminanceRegions } from './core/photoChecks'
 
 // Affichage des verdicts de contrôle (aucune correction : uniquement des constats)
 const QUALITY_ICON = { ok: '✓', warn: '⚠️', bad: '✕' }
 const QUALITY_COLOR = { ok: 'var(--color-green)', warn: 'var(--color-gold)', bad: 'var(--color-red)' }
+
+// Luminance moyenne (0-255) sous laquelle la zone des yeux est jugée sombre.
+// Seuil d'AFFICHAGE : il déclenche le filtre de la loupe, jamais une correction
+// de mesure.
+const CORNEA_DARK_LUMA = 75
 
 export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, onRetake, initialLeftEye, initialRightEye, initialBridge }) {
   // Le clip est le seul à savoir si la prise de vue est retournée (selfie). Sur
@@ -44,6 +49,12 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
   const [livePanelVisible, setLivePanelVisible] = useState(true)
   // Analyse de netteté de la photo (une seule fois par image) — contrôle objectif
   const [imageGray, setImageGray] = useState(null)
+  // Contraste cornée — aide VISUELLE au pointage manuel. Le filtre ne vit que
+  // dans la loupe : aucune coordonnée n'est lue ni modifiée à travers lui.
+  const [corneaBoost, setCorneaBoost] = useState(false)
+  const [corneaAuto, setCorneaAuto] = useState(false)
+  const [corneaLuma, setCorneaLuma] = useState(null)
+  const corneaAutoRef = useRef(false)
 
   // L'image est échantillonnée hors écran : niveaux de gris + netteté du bloc le
   // plus net (référence interne). Si le canvas est illisible (origine non sûre),
@@ -80,6 +91,24 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     const img = new Image(); img.src = imageUrl
     img.onload = () => setImageSize({ width: img.naturalWidth, height: img.naturalHeight })
   }, [imageUrl])
+
+  // ── Contraste cornée (affichage seul) ──
+  // La luminance des yeux est mesurée sur l'échantillon déjà réduit pour les
+  // contrôles objectifs. Si elle est basse, le filtre s'active tout seul :
+  // l'opticien n'a rien à faire, et la mesure reste manuelle.
+  useEffect(() => {
+    if (!imageGray || !leftEye || !rightEye || !imageSize) return
+    const { s, gray, w, h } = imageGray
+    const regions = eyeRegions(leftEye, rightEye, imageSize, { mmPerPx: calibration?.scalePxToMm })
+      .map((r) => ({ x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s }))
+    const luma = meanLuminanceRegions(gray, w, h, regions)
+    setCorneaLuma(luma)
+    if (!corneaAutoRef.current && luma != null && luma < CORNEA_DARK_LUMA) {
+      corneaAutoRef.current = true
+      setCorneaBoost(true)
+      setCorneaAuto(true)
+    }
+  }, [imageGray, leftEye, rightEye, imageSize, calibration?.scalePxToMm])
 
   // --- Auto-détection faciale ---
   const [faceEstimate, setFaceEstimate] = useState(false) // true = repères estimés par proportions, à vérifier
@@ -715,7 +744,8 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
         color={color} label={label} mmPerPx={calibration?.scalePxToMm || null}
         reticle={reticleNode(color)} reticleSize={22}
         spanMm={aimPoint ? 8 : 12}
-        hint={aimPoint ? 'relâcher' : null} />
+        hint={aimPoint ? 'relâcher' : null}
+        enhance={corneaBoost} />
     )
   }
 
@@ -931,6 +961,18 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
           }}>
           <ZoomIn size={12} /> Pointage assisté
         </button>
+        <button onClick={() => { setCorneaBoost(v => !v); setCorneaAuto(false) }}
+          data-tool="cornea-contrast" aria-pressed={corneaBoost}
+          title={corneaLuma != null ? `Luminance des yeux : ${Math.round(corneaLuma)}/255` : 'Renforcer le contraste de la cornée dans la loupe'}
+          className="px-3 py-2 rounded-xl text-xs font-medium transition-all flex items-center gap-1"
+          style={{
+            background: corneaBoost ? 'rgba(255,224,138,0.16)' : 'var(--color-card, #1a1a20)',
+            color: corneaBoost ? '#ffe08a' : 'var(--color-text)',
+            border: `1px solid ${corneaBoost ? '#ffe08a' : 'var(--color-border)'}`,
+            cursor: 'pointer',
+          }}>
+          <Contrast size={12} /> Contraste cornée{corneaBoost ? ' ✓' : ''}
+        </button>
         <button onClick={() => setLivePanelVisible(v => !v)} data-tool="live-panel"
           aria-pressed={livePanelVisible}
           className="px-3 py-2 rounded-xl text-xs font-medium transition-all flex items-center gap-1"
@@ -955,6 +997,13 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
           </button>
         )}
       </div>
+
+      {corneaAuto && corneaBoost && (
+        <div className="text-[10px]" style={{ color: 'var(--color-text-muted)' }} data-cornea-auto="1">
+          Zone des yeux sombre{corneaLuma != null ? ` (luminance ${Math.round(corneaLuma)}/255)` : ''} —
+          contraste cornée activé automatiquement. Il ne s'applique qu'à la loupe.
+        </div>
+      )}
 
       {/* Image */}
       <div ref={containerRef} id="pupil-image-container"

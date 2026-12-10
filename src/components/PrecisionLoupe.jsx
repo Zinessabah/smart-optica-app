@@ -14,6 +14,12 @@
 const LOUPE_R = 62        // rayon en px à l'écran
 const MAX_ZOOM = 20
 
+// Filtre de contraste de la cornée. Il ne vit QUE dans la loupe : la photo, les
+// repères et les coordonnées de mesure ne sont jamais modifiés. Un gamma < 1
+// relève les ombres (iris sombre, paupière), puis un léger gain linéaire
+// rétablit le contraste global sans brûler les reflets.
+const CORNEA_FILTER_ID = 'so-cornea-boost'
+
 export default function PrecisionLoupe({
   dr,               // rectangle réellement affiché de l'image (px écran)
   imageSize,        // { width, height } en px photo
@@ -28,6 +34,7 @@ export default function PrecisionLoupe({
   fallbackPct = 6,  // repli SANS échelle connue : % de la largeur d'image
   hint,             // texte de remplacement sous l'étiquette (ex. « relâcher pour poser »)
   scaleBar = true,  // cale étalon 1 mm
+  enhance = false,  // contraste cornée — affichage seul, aucune coordonnée touchée
 }) {
   if (!dr || !pos || !imageSize || !imageUrl) return null
 
@@ -48,20 +55,47 @@ export default function PrecisionLoupe({
 
 
   return (
-    <div data-loupe="1" style={{
-      position: 'absolute', left: bx, top: by,
-      width: LOUPE_R * 2, height: LOUPE_R * 2,
-      transform: 'translate(-50%, -50%)',
-      borderRadius: '50%', overflow: 'hidden',
-      border: `2px solid ${color}`,
-      boxShadow: '0 8px 28px rgba(0,0,0,0.8), 0 0 0 1px rgba(0,0,0,0.6)',
-      backgroundImage: `url(${imageUrl})`,
-      backgroundSize: `${imageSize.width * zoom}px ${imageSize.height * zoom}px`,
-      backgroundPosition: `${LOUPE_R - pos.x * zoom}px ${LOUPE_R - pos.y * zoom}px`,
-      backgroundRepeat: 'no-repeat',
-      zIndex: 60, pointerEvents: 'none',
-    }}>
-      {/* Réticule = LE REPÈRE DE L'ÉCRAN, grossi exactement comme l'image (même facteur).
+    <>
+      {/* Définition SVG du filtre cornée. Taille nulle : invisible, mais utilisable
+          par le calque image ci-dessous. */}
+      <svg width="0" height="0" aria-hidden="true"
+        style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden' }}>
+        <defs>
+          <filter id={CORNEA_FILTER_ID} colorInterpolationFilters="sRGB">
+            <feComponentTransfer>
+              <feFuncR type="gamma" amplitude="1" exponent="0.68" offset="0" />
+              <feFuncG type="gamma" amplitude="1" exponent="0.68" offset="0" />
+              <feFuncB type="gamma" amplitude="1" exponent="0.68" offset="0" />
+            </feComponentTransfer>
+            <feComponentTransfer>
+              <feFuncR type="linear" slope="1.18" intercept="-0.06" />
+              <feFuncG type="linear" slope="1.18" intercept="-0.06" />
+              <feFuncB type="linear" slope="1.18" intercept="-0.06" />
+            </feComponentTransfer>
+          </filter>
+        </defs>
+      </svg>
+      <div data-loupe="1" style={{
+        position: 'absolute', left: bx, top: by,
+        width: LOUPE_R * 2, height: LOUPE_R * 2,
+        transform: 'translate(-50%, -50%)',
+        borderRadius: '50%', overflow: 'hidden',
+        border: `2px solid ${color}`,
+        boxShadow: '0 8px 28px rgba(0,0,0,0.8), 0 0 0 1px rgba(0,0,0,0.6)',
+        zIndex: 60, pointerEvents: 'none',
+      }}>
+        {/* Calque image séparé : le filtre ne touche ni le réticule, ni la cale,
+            ni l'étiquette — et jamais les coordonnées de mesure. */}
+        <div data-loupe-image="1" style={{
+          position: 'absolute', left: 0, top: 0, width: '100%', height: '100%',
+          backgroundImage: `url(${imageUrl})`,
+          backgroundSize: `${imageSize.width * zoom}px ${imageSize.height * zoom}px`,
+          backgroundPosition: `${LOUPE_R - pos.x * zoom}px ${LOUPE_R - pos.y * zoom}px`,
+          backgroundRepeat: 'no-repeat',
+          filter: enhance ? `url(#${CORNEA_FILTER_ID}) contrast(1.08) saturate(0.92)` : undefined,
+        }} />
+
+        {/* Réticule = LE REPÈRE DE L'ÉCRAN, grossi exactement comme l'image (même facteur).
           L'ancienne croix + anneau de la loupe ne ressemblait pas au repère : on voyait
           deux formes différentes pour le même point. Ici, ce qu'on voit dans la bulle
           est littéralement ce qu'on voit sur la photo, agrandi. */}
@@ -99,6 +133,15 @@ export default function PrecisionLoupe({
       }}>
         {label} · {hint || (mmPerPx ? `${spanMm} mm` : `${Math.round(spanPx)} px`)}
       </div>
-    </div>
+
+      {enhance && (
+        <div data-cornea-badge="1" style={{
+          position: 'absolute', left: 0, right: 0, top: 6, textAlign: 'center',
+          fontSize: 8, fontWeight: 800, letterSpacing: '0.08em',
+          color: '#ffe08a', textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+        }}>CONTRASTE CORNÉE</div>
+      )}
+      </div>
+    </>
   )
 }

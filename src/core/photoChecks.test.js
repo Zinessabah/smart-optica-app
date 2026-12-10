@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   luma, blockSharpness, gridSharpness, eyeRegions, analyzeEyeSharpness,
   headRollDeg, bridgeOffsetPct, isNearEdge, evaluatePhotoQuality,
+  meanLuminance, meanLuminanceRegions,
   SHARPNESS_MIN_RATIO,
 } from './photoChecks'
 
@@ -90,6 +91,28 @@ describe('photoQuality — géométrie', () => {
     expect(isNearEdge({ x: 1, y: 500 }, size)).toBe(true)
     expect(isNearEdge({ x: 500, y: 999 }, size)).toBe(true)
     expect(isNearEdge({ x: 500, y: 500 }, size)).toBe(false)
+  })
+})
+
+describe('photoQuality — luminance des zones', () => {
+  const g = makeGray(10, 10, (x) => (x < 5 ? 0 : 200))
+
+  it('luminance moyenne d’un rectangle', () => {
+    expect(meanLuminance(g, 10, 10, { x: 0, y: 0, width: 5, height: 10 })).toBe(0)
+    expect(meanLuminance(g, 10, 10, { x: 5, y: 0, width: 5, height: 10 })).toBe(200)
+  })
+
+  it('rectangle hors image ou vide → null, jamais une valeur inventée', () => {
+    expect(meanLuminance(g, 10, 10, { x: 20, y: 20, width: 5, height: 5 })).toBeNull()
+    expect(meanLuminance(null, 10, 10, { x: 0, y: 0, width: 5, height: 5 })).toBeNull()
+  })
+
+  it('moyenne de plusieurs régions (les deux yeux)', () => {
+    const regions = [
+      { x: 0, y: 0, width: 5, height: 10 },
+      { x: 5, y: 0, width: 5, height: 10 },
+    ]
+    expect(meanLuminanceRegions(g, 10, 10, regions)).toBe(100)
   })
 })
 
