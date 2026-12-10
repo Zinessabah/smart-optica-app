@@ -49,6 +49,17 @@ FOREHEAD_R = 356
 LOWER_JAW_L = 150
 LOWER_JAW_R = 379
 
+# Contour du visage (face oval MediaPipe), dans l'ordre, pour le tracé overlay.
+# Il part du sommet du front (10), descend par la droite du visage, passe par le
+# menton (152), remonte par la gauche et se referme. Ce sont les MÊMES points
+# que ceux utilisés par la classification — le tracé montre donc bien la forme
+# mesurée, pas une silhouette inventée.
+FACE_OVAL_INDICES = (
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+    397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+    172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+)
+
 MAX_INDEX = max(
     FOREHEAD_TOP, CHIN, CHEEK_L, CHEEK_R, JAW_L, JAW_R,
     FOREHEAD_L, FOREHEAD_R, LOWER_JAW_L, LOWER_JAW_R,
@@ -147,6 +158,21 @@ def ratios_from_landmarks(landmarks: Sequence[Any], width: int, height: int) -> 
         "lower_jaw_cheek": _dist(p["lower_jaw_l"], p["lower_jaw_r"]) / cheek_w,
         "chin_angle_deg": _angle_deg(p["jaw_l"], p["chin"], p["jaw_r"]),
     }
+
+
+def outline_from_landmarks(landmarks: Sequence[Any], width: int, height: int):
+    """Contour du visage en PIXELS, prêt à être tracé sur la photo.
+
+    Retourne None si les landmarks sont absents ou trop courts. L'ordre des
+    points est celui de `FACE_OVAL_INDICES` ; le tracé se referme tout seul.
+    """
+    if not landmarks or len(landmarks) <= max(FACE_OVAL_INDICES):
+        return None
+    points = []
+    for idx in FACE_OVAL_INDICES:
+        x, y = _xy(landmarks[idx], width, height)
+        points.append({"x": round(x, 1), "y": round(y, 1)})
+    return points
 
 
 def classify_ratios(r: Dict[str, float]) -> str:
@@ -255,7 +281,8 @@ def _round_ratios(r: Dict[str, float]) -> Dict[str, float]:
 
 
 def _indeterminee(pose: Optional[Dict[str, float]], reason: str,
-                  ratios: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+                  ratios: Optional[Dict[str, float]] = None,
+                  outline: Optional[List[Dict[str, float]]] = None) -> Dict[str, Any]:
     return {
         "shape": "indeterminee",
         "label": LABELS["indeterminee"],
@@ -263,6 +290,7 @@ def _indeterminee(pose: Optional[Dict[str, float]], reason: str,
         "indicative": True,
         "pose": pose,
         "ratios": _round_ratios(ratios) if ratios else None,
+        "outline": outline,
         "stability": None,
         "reason": reason,
     }
@@ -272,27 +300,34 @@ def analyse_face_shape(landmarks: Sequence[Any], width: int, height: int,
                        pose: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     """Analyse complète, avec garde-fous. Ne lève jamais : renvoie
     « indéterminée » et une raison explicite en cas de doute."""
+    # Le tracé est indépendant de la classification : même si la pose interdit
+    # de conclure sur la forme, le contour reste utile à l'affichage.
+    try:
+        outline = outline_from_landmarks(landmarks, width, height)
+    except Exception:
+        outline = None
+
     try:
         ratios = ratios_from_landmarks(landmarks, width, height)
     except Exception as exc:
-        return _indeterminee(pose, f"Landmarks inexploitables : {exc}")
+        return _indeterminee(pose, f"Landmarks inexploitables : {exc}", outline=outline)
 
     # Plages anthropométriques larges : on rejette l'aberrant, pas l'atypique.
     if not (0.9 <= ratios["length_width"] <= 2.1):
-        return _indeterminee(pose, "Ratio longueur/largeur hors plage", ratios)
+        return _indeterminee(pose, "Ratio longueur/largeur hors plage", ratios, outline)
     if not (0.4 <= ratios["jaw_cheek"] <= 1.2):
-        return _indeterminee(pose, "Ratio mâchoire/joues hors plage", ratios)
+        return _indeterminee(pose, "Ratio mâchoire/joues hors plage", ratios, outline)
     if not (0.5 <= ratios["forehead_cheek"] <= 1.3):
-        return _indeterminee(pose, "Ratio front/joues hors plage", ratios)
+        return _indeterminee(pose, "Ratio front/joues hors plage", ratios, outline)
     if not (0.3 <= ratios["lower_jaw_cheek"] <= 1.0):
-        return _indeterminee(pose, "Ratio bas de visage/joues hors plage", ratios)
+        return _indeterminee(pose, "Ratio bas de visage/joues hors plage", ratios, outline)
 
     if pose:
         if (abs(pose.get("yaw_deg") or 0.0) > MAX_YAW_DEG
                 or abs(pose.get("pitch_deg") or 0.0) > MAX_PITCH_DEG
                 or abs(pose.get("roll_deg") or 0.0) > MAX_ROLL_DEG):
             return _indeterminee(
-                pose, "Tête trop tournée ou inclinée pour conclure", ratios)
+                pose, "Tête trop tournée ou inclinée pour conclure", ratios, outline)
 
     shape = classify_ratios(ratios)
     variations = _stability_variations(ratios)
@@ -307,5 +342,6 @@ def analyse_face_shape(landmarks: Sequence[Any], width: int, height: int,
         "indicative": True,
         "pose": pose,
         "ratios": _round_ratios(ratios),
+        "outline": outline,
         "reason": None,
     }

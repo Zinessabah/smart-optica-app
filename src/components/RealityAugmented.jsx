@@ -11,8 +11,9 @@
 import { ScanFace, Glasses } from 'lucide-react'
 import { getFrameAdvice } from '../core/frameAdvice'
 import { MORPHO_CONFIDENCE } from '../core/morphology'
+import FaceShapeOverlay from './FaceShapeOverlay'
 
-export default function RealityAugmented({ morphology = null, className = '' }) {
+export default function RealityAugmented({ morphology = null, imageUrl = null, className = '' }) {
   const conf = MORPHO_CONFIDENCE[morphology?.confidence] || MORPHO_CONFIDENCE.faible
   const ratios = morphology?.ratios || null
   const advice = getFrameAdvice(morphology?.shape)
@@ -35,6 +36,16 @@ export default function RealityAugmented({ morphology = null, className = '' }) 
           </div>
         </div>
       </div>
+
+      {imageUrl && (
+        <FaceShapeOverlay
+          imageUrl={imageUrl}
+          outline={morphology?.outline}
+          label={morphology?.label}
+          confidence={morphology?.confidence}
+          className="mb-3 max-w-xs mx-auto"
+        />
+      )}
 
       {determined ? (
         <>

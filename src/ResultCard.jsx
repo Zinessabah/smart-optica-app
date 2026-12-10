@@ -410,7 +410,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
         </div>
 
         {/* ══ RÉALITÉ AUGMENTÉE — avant les mesures cliniques ══ */}
-        <RealityAugmented morphology={faceMorphology} className="mb-5" />
+        <RealityAugmented morphology={faceMorphology} imageUrl={imageUrl} className="mb-5" />
 
         {/* Validation banner */}
         {!validation.valid && (

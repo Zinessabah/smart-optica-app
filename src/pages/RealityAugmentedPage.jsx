@@ -9,6 +9,7 @@ import { useCallback, useState } from 'react'
 import { ArrowLeft, Loader2, AlertTriangle, Camera, ScanFace, Home } from 'lucide-react'
 import PhotoPicker from '../PhotoPicker'
 import RealityAugmented from '../components/RealityAugmented'
+import FaceShapeOverlay from '../components/FaceShapeOverlay'
 import { analyzeImage } from '../services/api'
 
 export default function RealityAugmentedPage({ onBack }) {
@@ -88,11 +89,14 @@ export default function RealityAugmentedPage({ onBack }) {
 
       {imageUrl && (
         <>
-          <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-            <img src={imageUrl} alt="Photo analysée" className="w-full max-h-72 object-contain" />
-            <div className="text-[9px] text-center py-1" style={{ color: 'var(--color-text-dim)', background: 'var(--color-bg)' }}>
-              📸 Photo analysée
-            </div>
+          <FaceShapeOverlay
+            imageUrl={imageUrl}
+            outline={morphology?.outline}
+            label={morphology?.label}
+            confidence={morphology?.confidence}
+          />
+          <div className="text-[9px] text-center" style={{ color: 'var(--color-text-dim)' }}>
+            📸 Photo analysée — tracé indicatif
           </div>
 
           {loading && (

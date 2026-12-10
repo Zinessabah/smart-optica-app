@@ -54,6 +54,25 @@ def test_landmarks_insuffisants_ne_concluent_pas():
     res = face_shape.analyse_face_shape([], 1000, 2000)
     assert res["shape"] == "indeterminee"
     assert res["reason"]
+    assert res["outline"] is None
+
+
+def test_le_trace_suit_les_points_du_contour():
+    outline = face_shape.outline_from_landmarks(_landmarks_visage(), 1000, 2000)
+    assert outline is not None
+    assert len(outline) == len(face_shape.FACE_OVAL_INDICES)
+    # Premier point = sommet du front (indice 10), ici x=0,50 · y=0,05
+    assert outline[0]["x"] == pytest.approx(500.0, abs=0.2)
+    assert outline[0]["y"] == pytest.approx(100.0, abs=0.2)
+    assert all("x" in p and "y" in p for p in outline)
+
+
+def test_le_trace_reste_disponible_si_la_pose_interdit_de_conclure():
+    pose = {"yaw_deg": 25.0, "pitch_deg": 0.0, "roll_deg": 0.0}
+    res = face_shape.analyse_face_shape(_landmarks_visage(), 1000, 2000, pose=pose)
+    assert res["shape"] == "indeterminee"
+    assert res["outline"] is not None
+    assert len(res["outline"]) == len(face_shape.FACE_OVAL_INDICES)
 
 
 def test_ratios_aberrants_ne_concluent_pas():
