@@ -1,7 +1,8 @@
-import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check, ScanFace } from 'lucide-react'
+import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check, ScanFace, Glasses } from 'lucide-react'
 import { useState } from 'react'
 import { saveMeasurement } from './services/measurements'
 import { selectPdfPhoto, buildPdfPhotoList } from './core/pdfPhotos'
+import { getFrameAdvice } from './core/frameAdvice'
 
 const cardStyle = { background: 'var(--color-card)', border: '1px solid var(--color-border)' }
 
@@ -52,6 +53,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
 
   const morphoConf = MORPHO_CONFIDENCE[faceMorphology?.confidence] || MORPHO_CONFIDENCE.faible
   const morphoRatios = faceMorphology?.ratios || null
+  const frameAdvice = getFrameAdvice(faceMorphology?.shape)
 
   const getConfianceLabel = (level) => {
     switch (level) {
@@ -204,6 +206,12 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
       </div>
     </div>
     ${morphoRatios ? `<div style="font-size:10px;color:#6b7280;margin-top:6px">Longueur/largeur ${Number(morphoRatios.length_width).toFixed(2)} · Mâchoire/joues ${Number(morphoRatios.jaw_cheek).toFixed(2)} · Front/joues ${Number(morphoRatios.forehead_cheek).toFixed(2)}</div>` : ''}
+    ${frameAdvice.favor.length ? `<div style="margin-top:10px;padding-top:8px;border-top:1px solid #e9d5ff">
+      <div style="font-size:10px;color:#7c3aed;text-transform:uppercase;font-weight:600">Formes de montures conseillées</div>
+      <div style="font-size:11px;color:#111827;margin-top:4px">${frameAdvice.favor.map((i) => i.label).join(' · ')}</div>
+      ${frameAdvice.avoid.length ? `<div style="font-size:10px;color:#9ca3af;margin-top:2px">À éviter : ${frameAdvice.avoid.map((i) => i.label).join(' · ')}</div>` : ''}
+      <div style="font-size:10px;color:#6b7280;font-style:italic;margin-top:2px">${frameAdvice.why}</div>
+    </div>` : ''}
     <div style="font-size:9px;color:#9ca3af;margin-top:6px">Indicatif — ne remplace pas l'essayage. Aucune mesure clinique n'est modifiée.</div>
   </div>`
       : ''
@@ -450,6 +458,32 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
                   Longueur/largeur {Number(morphoRatios.length_width).toFixed(2)}
                   {' · '}Mâchoire/joues {Number(morphoRatios.jaw_cheek).toFixed(2)}
                   {' · '}Front/joues {Number(morphoRatios.forehead_cheek).toFixed(2)}
+                </div>
+              )}
+              {frameAdvice.favor.length > 0 && (
+                <div className="mt-3 pt-3" style={{ borderTop: '1px solid #e9d5ff' }}>
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    <Glasses size={12} style={{ color: '#7c3aed' }} />
+                    <span className="text-[9px] uppercase tracking-wide font-bold" style={{ color: '#7c3aed' }}>
+                      Formes de montures conseillées
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {frameAdvice.favor.map((item) => (
+                      <span key={item.key} className="px-2 py-1 rounded-full text-[10px] font-medium"
+                        style={{ background: '#f3e8ff', color: '#6d28d9', border: '1px solid #e9d5ff' }}>
+                        {item.label}
+                      </span>
+                    ))}
+                  </div>
+                  {frameAdvice.avoid.length > 0 && (
+                    <div className="mt-2 text-[10px]" style={{ color: '#9ca3af' }}>
+                      À éviter : {frameAdvice.avoid.map((i) => i.label).join(' · ')}
+                    </div>
+                  )}
+                  <div className="mt-1 text-[10px] italic" style={{ color: '#6b7280' }}>
+                    {frameAdvice.why}
+                  </div>
                 </div>
               )}
               <div className="mt-2 text-[9px]" style={{ color: '#9ca3af' }}>
