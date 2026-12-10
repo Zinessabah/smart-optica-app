@@ -1,4 +1,4 @@
-"""Tests de la géométrie de référence du clip v19.5.
+"""Tests de la géométrie de référence du clip, de la v19.5 à la v23.5.
 
 Deux niveaux :
   1. cohérence interne des cotes (toujours exécuté) ;
@@ -303,7 +303,8 @@ def test_l_outil_sait_encore_lire_le_clip_v19_5(mesure):
     Un modèle ne peut décrire qu'UNE pièce : on découple donc les deux
     vérifications. Ici on vérifie que l'outil LIT le v19.5 (4 mires, pas de
     miroir) ; la confrontation des cotes au modèle de la version courante est
-    faite par `test_stl_v22_porte_les_cinq_mires`, qui lit le kit v23.5 imprimé.
+    faite par `test_stl_v23_5_porte_les_cinq_mires_faciales`, qui lit le kit
+    v23.5 imprimé.
     """
     plans = [(round(m["plan"][0], 1), round(m["plan"][1], 1)) for m in mesure["faciales"]]
 
@@ -318,45 +319,65 @@ def test_l_outil_sait_encore_lire_le_clip_v19_5(mesure):
     assert sum(1 for v in ecarts if abs(v - 50.0) < 0.06) == 2
 
 
-# ── Clip v22 : la 5ᵉ mire, mesurée sur le kit réellement imprimé ─────────────
-# ⚠️ LE dossier de référence est `clip_v22_impression/clip_v22_a_imprimer` (11 inserts :
-# 5 faciaux + 6 latéraux). Un autre exemplaire traîne dans « Documents » sous le nom
-# `clip_v221_a_imprimer` — c'est une variante à damiers PAPIER, dont le STL facial
-# diffère (287 484 octets contre 285 684, md5 différent). Mesurer le mauvais dossier
-# donnerait des cotes plausibles mais fausses : c'est arrivé.
-# v23.5 : kit REELLEMENT IMPRIME. Le v23.5 porte EXACTEMENT les memes noms de
-# fichiers que le v22, donc la bascule est une redirection — mais elle doit
-# rester dans le MEME commit que la geometrie, sinon ces tests comparent le
-# modele code au STL d une AUTRE version et accusent a tort (vecu).
-DOSSIER_V22 = "/home/driss/Documents/clip_v23_5_impression/clip_v23_5_a_imprimer"
-STL_V22_FACIAL = os.path.join(DOSSIER_V22, "01_facial_2bras.stl")
-STL_V22_BRAS = (("+x", os.path.join(DOSSIER_V22, "03_bras_droit_x1.stl")),
-                ("-x", os.path.join(DOSSIER_V22, "04_bras_gauche_x1.stl")))
-besoin_v22 = pytest.mark.skipif(
-    not os.path.exists(STL_V22_FACIAL),
-    reason=f"kit v22 absent ({DOSSIER_V22})")
+# ── Clip v23.5 : la 5ᵉ mire, mesurée sur le kit réellement imprimé ───────────
+# Le kit v23.5 porte 11 inserts (5 faciaux + 6 latéraux) et EXACTEMENT les mêmes
+# noms de fichiers que le v22 : la bascule est une redirection. Elle doit rester
+# dans le MÊME commit que la géométrie, sinon ces tests comparent le modèle codé
+# au STL d'une AUTRE version et accusent à tort (vécu).
+#
+# ⚠️ NE PAS chercher une baseline v23.2 : `clip_v23_2_impression/
+# clip_v23_2_a_imprimer` a été écrasé et contient une copie octet pour octet du
+# kit v23.5 (mêmes md5). Le kit v23 intact reste
+# `clip_v23_impression/clip_v23_a_imprimer`.
+#
+# Le dossier est résolu dans cet ordre : CLIP_STL_DIR_V23_5, CLIP_STL_DIR, puis
+# l'emplacement historique. Sans kit, les tests SKIPPENT (une machine sans les
+# STL ne doit pas faire échouer la suite).
+DOSSIERS_V23_5 = [
+    os.environ.get("CLIP_STL_DIR_V23_5", ""),
+    os.environ.get("CLIP_STL_DIR", ""),
+    "/home/driss/Documents/clip_v23_5_impression/clip_v23_5_a_imprimer",
+    str(pathlib.Path(__file__).resolve().parents[2] / "design"),
+]
 
 
-@besoin_v22
-def test_stl_v22_porte_les_cinq_mires_faciales():
-    """Les 5 mires faciales du kit v22, à leur place — mesurées, pas recopiées.
+def _trouver_kit_v23_5():
+    for d in DOSSIERS_V23_5:
+        if d and (pathlib.Path(d) / "01_facial_2bras.stl").exists():
+            return pathlib.Path(d)
+    return None
 
-    ⚠️ **Tolérance de 0,10 mm pour les mires hautes**, et non 0,06 comme pour la
+
+DOSSIER_V23_5 = _trouver_kit_v23_5()
+STL_V23_5_FACIAL = str(DOSSIER_V23_5 / "01_facial_2bras.stl") if DOSSIER_V23_5 else None
+STL_V23_5_BRAS = (("+x", str(DOSSIER_V23_5 / "03_bras_droit_x1.stl")),
+                  ("-x", str(DOSSIER_V23_5 / "04_bras_gauche_x1.stl"))) \
+    if DOSSIER_V23_5 else ()
+besoin_v23_5 = pytest.mark.skipif(
+    DOSSIER_V23_5 is None,
+    reason="kit v23.5 absent (poser CLIP_STL_DIR_V23_5)")
+
+
+@besoin_v23_5
+def test_stl_v23_5_porte_les_cinq_mires_faciales():
+    """Les 5 mires faciales du kit v23.5, à leur place — mesurées, pas recopiées.
+
+    ⚠️ **Tolérance de 0,10 mm pour les mires hautes**, et non 0,02 comme pour la
     barre. Mesuré sur le kit réel :
         barre  : −50,000 / 0,000 / +50,000 à z = 3,000 — EXACT (les trois)
-        hautes : ±30,000 à z = **16,921** (alésage) et 16,912 (collier)
-    Les deux lèvres concordent à 0,01 mm : la hauteur mesurée est 16,92, soit
-    0,08 mm sous les 17,000 du SCAD. **On garde 17,000**, parce qu'un écart de
-    0,08 mm est inférieur à ce qu'une impression FDM peut tenir : la couche fait
-    0,20 mm. Ce n'est pas une approximation commode, c'est la résolution de la
-    pièce. L'effet de cet écart, s'il était réel, serait de 0,17° sur la référence
-    de roll et de 0,27 % sur les étalons — tous deux très en deçà des tolérances.
+        hautes : ±25,000 à z = **34,922**
+    La hauteur mesurée est 34,92, soit 0,08 mm sous les 35,000 du SCAD
+    (`stem_top_z`). **On garde 34,92**, parce qu'un écart de 0,08 mm est
+    inférieur à ce qu'une impression FDM peut tenir : la couche fait 0,20 mm.
+    Ce n'est pas une approximation commode, c'est la résolution de la pièce.
+    L'effet de cet écart, s'il était réel, serait de 0,17° sur la référence de
+    roll et de 0,27 % sur les étalons — tous deux très en deçà des tolérances.
     """
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
     from mesure_clip_v22_1 import mesurer
 
-    mires = mesurer(STL_V22_FACIAL)
-    assert len(mires) == 5, f"5 mires attendues sur le v22, mesuré {len(mires)}"
+    mires = mesurer(STL_V23_5_FACIAL)
+    assert len(mires) == 5, f"5 mires attendues sur le v23.5, mesuré {len(mires)}"
 
     for m in cg.FACIAL_MARKERS:
         trouvee = min(mires, key=lambda q: math.hypot(q["x"] - m["x"], q["z"] - m["z"]))
@@ -377,17 +398,18 @@ def test_stl_v22_porte_les_cinq_mires_faciales():
     assert (hautes[0] + hautes[1]) / 2 == pytest.approx(centre, abs=0.02)
 
 
-@besoin_v22
-def test_stl_v22_conserve_la_metrologie_laterale():
+@besoin_v23_5
+def test_stl_v23_5_conserve_la_metrologie_laterale():
     """Les 6 mires latérales sont des INSERTS, et leurs cotes n'ont pas bougé.
 
-    Les bras v22 ont perdu les crochets, mais leur métrologie est annoncée
-    inchangée. Mesuré sur les deux bras (plan des faces |x| = 76,75) :
-        y = −39,000 / −26,485 / −14,038   (référence −39 / −26,5 / −14)
-        écartement des deux basses = 24,962 mm  (référence 25,000)
+    Les bras v23.5 descendent des bras v22 (crochets retirés depuis la v22),
+    mais leur métrologie est inchangée. Mesuré sur les deux bras (plan des
+    faces |x| = 76,75) :
+        y = −39,000 / −26,500 / −14,000   (référence −39 / −26,5 / −14)
+        écartement des deux basses = 25,000 mm  (référence 25,000)
 
     ⚠️ On ne teste PAS le z ici : la lèvre du collier latéral est dissymétrique
-    en z (elle donne 12,55 pour une cote de 12,00), alors que son y est exact.
+    en z (elle donne 12,57 pour une cote de 12,00), alors que son y est exact.
     Un contrôle qui échouerait sur un biais connu de l'outil serait un faux
     signal. Le z reste couvert par les tests dédiés sur les STL du v19.5, dont
     les bras ont servi de référence.
@@ -395,7 +417,7 @@ def test_stl_v22_conserve_la_metrologie_laterale():
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
     from mesure_clip_v22_1 import mesurer_laterales
 
-    for side, chemin in STL_V22_BRAS:
+    for side, chemin in STL_V23_5_BRAS:
         lat = mesurer_laterales(chemin)
         assert len(lat) == 3, f"{side} : 3 mires latérales attendues, {len(lat)} mesurées"
 
@@ -408,7 +430,7 @@ def test_stl_v22_conserve_la_metrologie_laterale():
         assert len(basses) == 2
         assert abs(basses[-1] - basses[0]) == pytest.approx(cg.LATERAL_SPACING_MM, abs=0.10)
 
-        # plan des faces : |x| = 76,75 (le CENTRE du disque est à 76,00)
+        # plan des faces : |x| = 76,76 mesuré (nominal 76,75 ; centre 76,00)
         assert all(abs(m["x"] - 76.75) <= 0.05 for m in lat)
 
 

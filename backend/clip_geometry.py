@@ -128,37 +128,41 @@ MARKER_DEPTH_MM = 0.6             # profondeur du motif (4 couches à 0,15)
 #   • faciales  : faces à y = 0,00 (face avant de la barre), centres à y = −0,75
 #   • latérales : faces à |x| = 76,75, centres à |x| = 76,00
 # C'est 76,75 qui porte le vertex.
+# ⚠️ Cotes NOMINALES : les sièges du kit v23.5 mesurent y = +0,050, soit 0,05 mm
+#    devant le plan nominal. Ces deux constantes ne sont utilisées par aucun
+#    calcul (vérifié) : l'écart est sans effet sur la pose.
 # Elles s'appelaient « FACE_PLANE » jusqu'au 29/09, ce qui laissait croire à 0,75 mm près
 # que le plan de face était le centre du disque. Aucun calcul ne les utilisait : le
 # renommage ferme le piège sans rien changer aux mesures.
 FACIAL_DISC_CENTER_Y_MM = -0.75
 LATERAL_DISC_CENTER_X_MM = 76.00
 
-# ── Mires faciales (5 sur le clip v22) ────────────────────────────────────
+# ── Mires faciales (5 sur le clip v23.5) ─────────────────────────────────
 # centres des disques à y = −0,75 (faces à y = 0,00), Ø 12,00 mm chacune
 FACIAL_SPACING_EXTREME_MM = 100.00    # gauche ↔ droite
 FACIAL_SPACING_ADJACENT_MM = 50.00    # centre ↔ extrême
 
-# ⚠️ v22 : la mire haute a un MIROIR. Le clip porte donc CINQ damiers faciaux —
-# les trois de la barre, et DEUX mires hautes à x = ±30, z = 17.
+# ⚠️ Depuis la v23, la mire haute a un MIROIR. Le clip porte donc CINQ damiers
+# faciaux — les trois de la barre, et DEUX mires hautes à x = ±25, z = 34,92.
 #
-# Cotes MESURÉES sur le kit réellement imprimé — `clip_v22_impression/
-# clip_v22_a_imprimer` (11 INSERTS : 5 faciaux + 6 latéraux), plan facial
-# y = 0,000 — avec `tools/mesure_clip_v22_1.py` :
+# Cotes MESURÉES sur le kit réellement imprimé — `clip_v23_5_impression/
+# clip_v23_5_a_imprimer` (11 INSERTS : 5 faciaux + 6 latéraux), plan facial
+# mesuré y = +0,050 — avec `tools/mesure_clip_v22_1.py` :
 #   barre  : x = −50,000 / 0,000 / +50,000 à z = 3,000 — EXACT sur les trois
-#   hautes : x = ±25,000 à z = 34,922 (v23.5, mesuré sur le STL imprimé), soit 0,08 mm
-#            sous les 17,000 du SCAD (`stem_top_z`). On GARDE 17,000 : 0,08 mm est
-#            inférieur à la résolution d'une impression FDM (couche de 0,20 mm).
+#   hautes : x = ±25,000 à z = 34,922, soit 0,08 mm sous les 35,000 du SCAD
+#            (`stem_top_z`). On GARDE 34,92 : 0,08 mm est inférieur à la
+#            résolution d'une impression FDM (couche de 0,20 mm).
 #            Si l'écart était réel, il déplacerait le roll de 0,17° et les étalons
 #            de 0,27 % — très en deçà des tolérances.
 #   écartement extrême mesuré : 100,000 mm — inchangé.
 #
-# ⚠️ NE PAS se tromper de dossier : `Documents/clip_v221_a_imprimer` est une
-#    variante à damiers PAPIER (sièges à +0,050, hautes à 16,940, STL facial de
-#    285 684 octets). Les bras, eux, sont identiques au bit près (même md5).
+# ⚠️ NE PAS chercher une baseline v23.2 : `clip_v23_2_impression/
+#    clip_v23_2_a_imprimer` a été écrasé et contient aujourd'hui une copie
+#    octet pour octet du kit v23.5 (mêmes md5). Le kit v23 intact reste
+#    `clip_v23_impression/clip_v23_a_imprimer`.
 #
 # Ce que la symétrie apporte, et qui n'existait pas avec une seule mire haute :
-#   • un étalon de 60,000 mm entre les deux hautes — le PLUS LONG hors barre ;
+#   • un étalon de 50,000 mm entre les deux hautes — le PLUS LONG hors barre ;
 #   • la validation par RAPPORTS devient invariante au miroir, puisque le jeu
 #     d'écartements est identique à gauche et à droite ;
 #   • un contrôle de SYMÉTRIE : centre ↔ haute gauche et centre ↔ haute droite
@@ -167,30 +171,31 @@ FACIAL_MARKERS: Tuple[Dict, ...] = (
     {"role": "facial_gauche", "x": -50.00, "y": -0.75, "z": 3.00},
     {"role": "facial_centre", "x": 0.00, "y": -0.75, "z": 3.00},
     {"role": "facial_droite", "x": 50.00, "y": -0.75, "z": 3.00},
-    # ── v23.5 : cotes MESUREES sur le STL du clip REELLEMENT IMPRIME ──
-    # `clip_v23_5_impression/clip_v23_5_a_imprimer` — les pointes sortent a
-    # +-25,000 (SCAD : facial_slots +-25) et z = 34,922 (SCAD : stem_top_z 35,000 ;
-    # l'ecart de 0,08 mm est la levre de la pointe, sous la couche de 0,20 mm).
+    # ── v23.5 : cotes MESURÉES sur le STL du clip réellement imprimé ──
+    # `clip_v23_5_impression/clip_v23_5_a_imprimer` — les pointes sortent à
+    # ±25,000 (SCAD : facial_slots ±25) et z = 34,922 (SCAD : stem_top_z 35,000 ;
+    # l'écart de 0,08 mm est la lèvre de la pointe, sous la couche de 0,20 mm).
     # Les deux triangles faciaux font alors 50,0000 / 40,5464 / 40,5464, hauteur
-    # 31,9220, angles 51,933 / 51,933 / 76,133, rapport 1,233154 — a 0,15 % du
-    # rapport lateral (1,231288), ce qui est le但不 de la conception : les deux
-    # detections partagent la meme geometrie.
+    # 31,9220, angles 51,933 / 51,933 / 76,133, rapport 1,233154 — à 0,15 % du
+    # rapport latéral (1,231288), ce qui est le but de la conception : les deux
+    # détections partagent la même géométrie.
     {"role": "facial_haute", "x": 25.00, "y": -0.75, "z": 34.92},   # pointe, hors de la barre
     {"role": "facial_haute_gauche", "x": -25.00, "y": -0.75, "z": 34.92},  # son MIROIR
 )
 
 # ── Quadrilatère facial : tout ce qui suit est DÉRIVÉ des positions ci-dessus ─
 # Les 3 mires de la barre sont à z = 3,00 (= bar_height/2, une barre de 6 mm de
-# haut) et la 4ᵉ à z = 17,00 (= stem_top_z, le haut du montant). **L'ÉCART
-# VERTICAL qui pilote la détection vaut donc 14,00 mm** : la cote « 17 » est une
-# POSITION, pas un décalage. Le code a longtemps utilisé 17,0 comme décalage —
-# 21 % de trop. Inoffensif tant que la tolérance restait large, mais faux dès
-# qu'on veut mesurer une inclinaison (rôle de la 4ᵉ mire).
+# haut) et les deux mires hautes à z = 34,92 (= stem_top_z 35,0, pointe lue à
+# 34,92). **L'ÉCART VERTICAL qui pilote la détection vaut donc 31,92 mm** : la
+# cote « 34,92 » est une POSITION, pas un décalage. Le code a longtemps utilisé
+# une position comme décalage (17,0 en v22, pour un écart réel de 14,0) —
+# inoffensif tant que la tolérance restait large, mais faux dès qu'on veut
+# mesurer une inclinaison (rôle des mires hautes).
 FACIAL_BAR_Z_MM = 3.00                     # = bar_height / 2 (SCAD : bar_height = 6)
 FACIAL_RAISED_ROLE = "facial_haute"
-# ⚠️ v22 : la mire haute existe en DEUX exemplaires symétriques (x = ±30).
-# `facial_haute` reste celle de droite (+30) pour ne rien casser des références
-# existantes ; son miroir s'appelle `facial_haute_gauche` (−30).
+# ⚠️ Depuis la v23 : la mire haute existe en DEUX exemplaires symétriques
+# (x = ±25). `facial_haute` reste celle de droite (+25) pour ne rien casser des
+# références existantes ; son miroir s'appelle `facial_haute_gauche` (−25).
 FACIAL_RAISED_MIRROR_ROLE = "facial_haute_gauche"
 FACIAL_RAISED_ROLES = (FACIAL_RAISED_MIRROR_ROLE, FACIAL_RAISED_ROLE)
 FACIAL_CENTRE_ROLE = "facial_centre"
@@ -243,18 +248,19 @@ FACIAL_RAISED_X_FROM_CENTRE_MM = (facial_marker(FACIAL_RAISED_ROLE)["x"]
 _FACIAL_PAIRES: Dict[str, Tuple[str, str]] = {
     "extreme":            ("facial_gauche", "facial_droite"),
     "adjacente":          (FACIAL_CENTRE_ROLE, "facial_droite"),
-    # vers la mire haute droite (x = +30)
+    # vers la mire haute droite (x = +25)
     "haute_centre":       (FACIAL_CENTRE_ROLE, FACIAL_RAISED_ROLE),
     "haute_droite":       ("facial_droite", FACIAL_RAISED_ROLE),
     "haute_gauche":       ("facial_gauche", FACIAL_RAISED_ROLE),
-    # vers son MIROIR (x = −30) — même jeu d'écartements, d'où l'invariance au miroir
+    # vers son MIROIR (x = −25) — même jeu d'écartements, d'où l'invariance au miroir
     "haute_miroir_centre":  (FACIAL_CENTRE_ROLE, FACIAL_RAISED_MIRROR_ROLE),
     "haute_miroir_gauche":  ("facial_gauche", FACIAL_RAISED_MIRROR_ROLE),
     "haute_miroir_droite":  ("facial_droite", FACIAL_RAISED_MIRROR_ROLE),
-    # ⚠️ 60,000 mm : l'étalon le PLUS LONG hors barre (contre 50 mm pour une
-    # adjacente). Sur une photo de face, le bruit de pixel s'y rapporte le moins —
-    # c'est le meilleur estimateur d'échelle du clip, et il n'existait pas avant
-    # que la mire haute ait son miroir.
+    # ⚠️ 50,000 mm : le plus long étalon dont les DEUX mires sont hors de la
+    # barre (l'adjacente fait aussi 50 mm, mais l'une de ses mires est sur la
+    # barre). Sur une photo de face, le bruit de pixel s'y rapporte le moins
+    # parmi les paires hors barre ; il n'existait pas avant que la mire haute
+    # ait son miroir.
     "entre_hautes":       (FACIAL_RAISED_MIRROR_ROLE, FACIAL_RAISED_ROLE),
 }
 
