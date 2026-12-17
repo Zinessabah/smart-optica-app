@@ -3,6 +3,12 @@ import { Camera, Upload, ArrowLeft, AlertTriangle } from 'lucide-react'
 import Webcam from './Webcam'
 import { scoreSharpness, scoreExposure, decidePhotoQuality, photoQualityMessage } from './core/photoQuality'
 import { resolutionError, readImageSize } from './core/photoChecks'
+import {
+  isIOSDevice,
+  isImageFile,
+  needsJpegNormalization,
+  normalizeImageToJpegDataUrl,
+} from './core/cameraCapture'
 
 // Analyse la qualité d'une image dataURL → 'good' | 'blurry' | 'too_dark' | 'too_bright'
 function analyzeDataUrlQuality(dataUrl) {
@@ -31,11 +37,13 @@ function analyzeDataUrlQuality(dataUrl) {
 export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = 'face', hint = null, minLongSide = null }) {
   const [mode, setMode] = useState(initialMode || null) // null=sélection, 'camera', 'upload'
   const [error, setError] = useState(null)
+  const [useWebcamFallback, setUseWebcamFallback] = useState(false)
   const fileInputRef = useRef(null)
+  const nativeInputRef = useRef(null)
 
   const readFile = useCallback((file) => {
     return new Promise((resolve, reject) => {
-      if (!file.type.startsWith('image/')) return reject(new Error('Fichier non valide'))
+      if (!isImageFile(file)) return reject(new Error('Fichier non valide'))
       const reader = new FileReader()
       reader.onload = (ev) => resolve(ev.target.result)
       reader.onerror = () => reject(new Error('Lecture impossible'))
@@ -48,12 +56,25 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
     if (!file) return
     setError(null)
     try {
-      const dataUrl = await readFile(file)
+      const rawDataUrl = await readFile(file)
+
+      // Normalisation en JPEG des formats que le backend refuse (HEIC/HEIF de
+      // l'appareil photo iPad, type inconnu). Résolution et orientation d'origine
+      // sont conservées.
+      let dataUrl = rawDataUrl
+      let width, height
+      if (needsJpegNormalization(file)) {
+        const converted = await normalizeImageToJpegDataUrl(rawDataUrl)
+        dataUrl = converted.dataUrl
+        width = converted.width
+        height = converted.height
+      } else {
+        ({ width, height } = await readImageSize(rawDataUrl))
+      }
 
       // Résolution AVANT tout le reste : inutile d'analyser le flou d'une photo qui
       // ne pourra jamais tenir la précision demandée. Le serveur applique la même
       // règle sur les octets reçus — c'est lui qui fait foi.
-      const { width, height } = await readImageSize(dataUrl)
       // `minLongSide` sert au parcours « Réalité augmentée », qui n'est pas
       // métrologique : 640 px suffisent à MediaPipe, alors que le centrage
       // clinique exige 2000 px (photo faciale) ou 2600 px (profil).
@@ -64,7 +85,6 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
         : resolutionError(width, height, kind)
       if (tropPetite) {
         setError(tropPetite)
-        e.target.value = ''
         return
       }
 
@@ -77,11 +97,73 @@ export default function PhotoPicker({ onCapture, onCancel, initialMode, kind = '
       onCapture(dataUrl)
     } catch (err) {
       setError(err.message)
+    } finally {
+      // Permet de reprendre exactement la même photo après un rejet ou une erreur.
+      e.target.value = ''
     }
-    e.target.value = ''
   }, [onCapture, readFile, kind, minLongSide])
 
-  // Webcam
+  // Caméra native d'iPadOS : ouvre l'appareil photo système via <input capture>.
+  // La photo revient directement dans l'application, sans passer par Photos.
+  if (mode === 'camera' && isIOSDevice() && !useWebcamFallback) {
+    const openNativeCamera = () => {
+      setError(null)
+      nativeInputRef.current?.click()
+    }
+    return (
+      <div className="rounded-2xl border overflow-hidden animate-fade-in" style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
+        <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
+          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{ background: 'var(--color-gold-bg)' }}>
+            <Camera size={28} style={{ color: 'var(--color-gold)' }} />
+          </div>
+          <p className="text-base font-medium mb-1" style={{ color: 'var(--color-text)' }}>
+            Appareil photo de l'iPad
+          </p>
+          <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+            {kind === 'profile'
+              ? 'Photo de profil (côté droit) — la photo revient directement dans l’application.'
+              : 'Photo de face — la photo revient directement dans l’application.'}
+          </p>
+
+          {error && (
+            <div className="rounded-xl px-3 py-2 mt-3 flex items-start gap-2 text-xs w-full max-w-sm text-left"
+              style={{ background: 'var(--color-red-bg)', color: 'var(--color-red)', borderColor: 'rgba(255,107,107,0.25)' }}>
+              <AlertTriangle size={12} className="shrink-0 mt-0.5" /><span>{error}</span>
+            </div>
+          )}
+
+          <input
+            ref={nativeInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={handleFileSelected}
+          />
+
+          <button onClick={openNativeCamera}
+            className="mt-5 inline-flex items-center gap-2 px-6 py-2.5 rounded-full font-medium text-sm transition-all hover:opacity-90 cursor-pointer"
+            style={{ background: 'var(--color-gold)', color: 'var(--color-bg)' }}>
+            <Camera size={16} /> {error ? 'Réessayer' : "Ouvrir l'appareil photo"}
+          </button>
+
+          <button onClick={() => setUseWebcamFallback(true)}
+            className="mt-3 px-4 py-2 rounded-full font-medium text-xs transition-all hover:opacity-80"
+            style={{ background: 'var(--color-border)', color: 'var(--color-text-muted)' }}>
+            Caméra avec guide visuel
+          </button>
+
+          <button onClick={onCancel || (() => setMode(null))}
+            className="mt-3 flex items-center gap-1.5 text-xs font-medium transition-opacity hover:opacity-70"
+            style={{ color: 'var(--color-text-muted)' }}>
+            <ArrowLeft size={14} /> Retour
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // Webcam (ou repli si la caméra native n'est pas souhaitée)
   if (mode === 'camera') {
     return <Webcam onCapture={(url) => onCapture(url)} onCancel={onCancel || (() => setMode(null))} />
   }

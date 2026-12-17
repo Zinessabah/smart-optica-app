@@ -13,6 +13,7 @@ import { getToken, fetchMe, clearSession } from './services/auth'
 import { serializeSession, restoreSession, isStepResumable, SESSION_KEY } from './core/sessionPersistence'
 import { readCaptureIds, loadCapturePair } from './core/captureBridge'
 import { isNativeApp, requestNativePhotos } from './core/nativeBridge'
+import { isIOSDevice } from './core/cameraCapture'
 
 // ── Écran d'accueil simplifié ──
 function HomeScreen({ onStart, onHistory, onRealityAugmented }) {
@@ -57,7 +58,9 @@ function HomeScreen({ onStart, onHistory, onRealityAugmented }) {
           <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
             {isNativeApp()
               ? 'Face + Profil, caméra à niveaux'
-              : "Face + Profil avec l'appareil"}
+              : isIOSDevice()
+                ? "Face + Profil, appareil photo de l'iPad"
+                : "Face + Profil avec l'appareil"}
           </span>
         </div>
       </button>
