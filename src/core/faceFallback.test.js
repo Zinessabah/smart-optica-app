@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeDetectionBox, buildProportionBox } from './faceFallback'
+import { normalizeDetectionBox, normalizeLandmarkPositions, buildProportionBox } from './faceFallback'
 
 describe('normalizeDetectionBox', () => {
   it('extrait une bounding box normalisée depuis une détection face-api', () => {
@@ -17,6 +17,20 @@ describe('normalizeDetectionBox', () => {
     expect(normalizeDetectionBox(null)).toBeNull()
     expect(normalizeDetectionBox({ detection: { box: null } })).toBeNull()
     expect(normalizeDetectionBox({})).toBeNull()
+  })
+})
+
+describe('normalizeLandmarkPositions', () => {
+  it('convertit des positions {x,y} en points simples', () => {
+    const out = normalizeLandmarkPositions([{ x: 10, y: 20, z: -1 }, { x: 30, y: 40 }])
+    expect(out).toEqual([{ x: 10, y: 20 }, { x: 30, y: 40 }])
+  })
+
+  it('retourne null si une position est invalide ou vide', () => {
+    expect(normalizeLandmarkPositions(null)).toBeNull()
+    expect(normalizeLandmarkPositions([])).toBeNull()
+    expect(normalizeLandmarkPositions([{ x: 1, y: 2 }, { x: 'bad', y: 3 }])).toBeNull()
+    expect(normalizeLandmarkPositions([{ x: NaN, y: 2 }])).toBeNull()
   })
 })
 

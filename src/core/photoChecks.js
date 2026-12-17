@@ -8,9 +8,10 @@
  *  1. Calibrage physique présent (sinon aucun mm n'est exploitable)
  *  2. Netteté de la zone des yeux — RATIO relatif au bloc le plus net de la photo
  *     (donc indépendant de l'exposition et du niveau de détail global)
- *  3. Axe interpupillaire : inclinaison de tête (roulis), en degrés
- *  4. Alignement du pont : le repère du nez doit être proche du milieu des pupilles
- *  5. Repères non rognés par le bord de l'image
+ *  3. Yeux ouverts — ratio d'ouverture des paupières renvoyé par le backend
+ *  4. Axe interpupillaire : inclinaison de tête (roulis), en degrés
+ *  5. Alignement du pont : le repère du nez doit être proche du milieu des pupilles
+ *  6. Repères non rognés par le bord de l'image
  */
 
 // ── Seuils (documentés, indicatifs — ce ne sont pas des corrections) ──────────
@@ -56,6 +57,9 @@ export const SHARPNESS_MIN_RATIO = 0.25   // netteté des yeux / bloc le plus ne
 export const ROLL_WARN_DEG = 3            // inclinaison de l'axe interpupillaire
 export const BRIDGE_OFFSET_WARN_PCT = 15  // décalage du pont, en % de la DP
 export const EDGE_MARGIN_PX = 2           // repère à moins de 2 px du bord
+// Ratio d'ouverture des paupières (vertical / horizontal, landmarks MediaPipe).
+// Œil ouvert ≈ 0,20-0,30 ; fermé/clignement < 0,15. Contrôle indicatif seul.
+export const EYE_CLOSED_MAX_RATIO = 0.15
 
 /** Luminance perceptuelle (0-255). */
 export function luma(r, g, b) {
@@ -203,6 +207,7 @@ export function evaluatePhotoQuality({
   bridge = null,
   imageSize = null,
   sharpnessRatio = null,   // null = analyse pas encore disponible
+  eyeOpenness = null,      // ratio d'ouverture des yeux (backend), null = non analysé
 } = {}) {
   const out = []
 
@@ -223,7 +228,19 @@ export function evaluatePhotoQuality({
     })
   }
 
-  // 3. Inclinaison de l'axe interpupillaire
+  // 3. Ouverture des yeux (contrôle indicatif — clignement / yeux fermés)
+  if (eyeOpenness == null || !Number.isFinite(eyeOpenness)) {
+    out.push({ id: 'eyes', level: 'warn', label: 'Yeux ouverts', detail: 'non analysé — analyse serveur indisponible' })
+  } else if (eyeOpenness >= EYE_CLOSED_MAX_RATIO) {
+    out.push({ id: 'eyes', level: 'ok', label: 'Yeux ouverts', detail: `ouverture ${eyeOpenness.toFixed(2)}` })
+  } else {
+    out.push({
+      id: 'eyes', level: 'warn', label: 'Yeux ouverts',
+      detail: `yeux fermés ou clignement (${eyeOpenness.toFixed(2)}) — reprendre la photo`,
+    })
+  }
+
+  // 4. Inclinaison de l'axe interpupillaire
   const roll = headRollDeg(leftEye, rightEye)
   if (roll == null) {
     out.push({ id: 'roll', level: 'warn', label: 'Inclinaison de tête', detail: 'placez les deux pupilles' })
@@ -236,7 +253,7 @@ export function evaluatePhotoQuality({
     })
   }
 
-  // 4. Alignement du pont
+  // 5. Alignement du pont
   const off = bridgeOffsetPct(bridge, leftEye, rightEye)
   if (off == null) {
     out.push({ id: 'bridge', level: 'warn', label: 'Alignement du pont', detail: 'placez le pont et les deux pupilles' })
@@ -249,7 +266,7 @@ export function evaluatePhotoQuality({
     })
   }
 
-  // 5. Repères rognés au bord
+  // 6. Repères rognés au bord
   const clipped = [leftEye, rightEye, bridge].filter((p) => p && isNearEdge(p, imageSize))
   out.push(clipped.length === 0
     ? { id: 'edge', level: 'ok', label: 'Repères dans le cadre', detail: 'aucun repère collé au bord' }

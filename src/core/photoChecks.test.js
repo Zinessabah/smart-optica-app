@@ -3,7 +3,7 @@ import {
   luma, blockSharpness, gridSharpness, eyeRegions, analyzeEyeSharpness,
   headRollDeg, bridgeOffsetPct, isNearEdge, evaluatePhotoQuality,
   meanLuminance, meanLuminanceRegions,
-  SHARPNESS_MIN_RATIO,
+  SHARPNESS_MIN_RATIO, EYE_CLOSED_MAX_RATIO,
 } from './photoChecks'
 
 /** Fabrique une image en niveaux de gris à partir d'une fonction (x, y) → 0-255. */
@@ -128,8 +128,28 @@ describe('photoQuality — verdicts', () => {
   })
 
   it('tout est bon → tous les contrôles au vert', () => {
-    const r = evaluatePhotoQuality({ ...eyes, bridge, imageSize, sharpnessRatio: 0.7, calibration: { scalePxToMm: 0.25 } })
+    const r = evaluatePhotoQuality({ ...eyes, bridge, imageSize, sharpnessRatio: 0.7, eyeOpenness: 0.3, calibration: { scalePxToMm: 0.25 } })
     expect(r.filter((c) => c.level !== 'ok')).toEqual([])
+  })
+
+  it('yeux fermés ou clignement → avertissement', () => {
+    const r = evaluatePhotoQuality({
+      ...eyes, bridge, imageSize, sharpnessRatio: 0.7,
+      eyeOpenness: EYE_CLOSED_MAX_RATIO - 0.05,
+      calibration: { scalePxToMm: 0.25 },
+    })
+    const eyesCheck = find(r, 'eyes')
+    expect(eyesCheck.level).toBe('warn')
+    expect(eyesCheck.detail).toContain('reprendre')
+  })
+
+  it('ouverture des yeux non analysée → jamais annoncée conforme', () => {
+    const r = evaluatePhotoQuality({
+      ...eyes, bridge, imageSize, sharpnessRatio: 0.7,
+      eyeOpenness: null, calibration: { scalePxToMm: 0.25 },
+    })
+    expect(find(r, 'eyes').level).toBe('warn')
+    expect(find(r, 'eyes').detail).toContain('non analysé')
   })
 
   it('zone des yeux floue → avertissement de netteté', () => {

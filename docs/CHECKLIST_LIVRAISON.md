@@ -140,7 +140,7 @@ tar -czf "/sauvegardes/uploads-$(date +%F).tgz" backend/uploads
   - [ ] lumière, reflets, lunettes ;
   - [ ] photo de face puis profil droit ;
   - [ ] résolution minimale.
-- [ ] Calibration : 3 mires, contrôle, verrouillage.
+- [ ] Calibration : 5 mires faciales (clip v23.5), contrôle, verrouillage.
 - [ ] Pupilles : loupe, contraste cornée, pointage manuel.
 - [ ] Lecture du niveau de confiance et des contrôles objectifs.
 - [ ] PDF, historique, suppression d'une mesure.

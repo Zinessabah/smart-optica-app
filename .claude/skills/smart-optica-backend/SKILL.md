@@ -88,5 +88,5 @@ backend/venv/bin/python -I -m pytest backend/tests -q
   clip.
 - Ne pas committer `backend/.env`, `backend/uploads/`, les secrets, les
   certificats ni les modèles téléchargés.
-- Le clip de référence v23.5 est hors dépôt (`~/Documents/clip_v23.5/`) ;
-  ne pas supposer qu'il existe sur une autre machine.
+- Le kit d'impression du clip de référence v23.5 est dans `design/`
+  (`01_facial_2bras.stl`, `03_bras_droit_x1.stl`, …).

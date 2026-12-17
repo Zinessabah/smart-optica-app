@@ -42,9 +42,9 @@ describe('PupilMarker — contrôles objectifs', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  async function mount(calibration = { scalePxToMm: 0.25 }, initials = EYES_LEVEL) {
+  async function mount(calibration = { scalePxToMm: 0.25 }, initials = EYES_LEVEL, extra = {}) {
     const utils = render(
-      <PupilMarker imageUrl="blob:fake" calibration={calibration} {...initials}
+      <PupilMarker imageUrl="blob:fake" calibration={calibration} {...initials} {...extra}
         onConfirm={() => {}} onBack={() => {}} />
     )
     const { container } = utils
@@ -124,5 +124,26 @@ describe('PupilMarker — contrôles objectifs', () => {
     // Le résumé porte le même nombre que les lignes affichées
     expect(container.querySelector('[data-quality-panel="1"]').textContent).toContain(`${issues} point`)
     expect(issues).toBeGreaterThan(0)
+  })
+
+  it('le panneau live affiche la répartition OD / OG', async () => {
+    const { container } = await mount()
+    await waitFor(() => expect(container.querySelector('[data-symmetry-bar="1"]')).toBeTruthy())
+    const bar = container.querySelector('[data-symmetry-bar="1"]')
+    expect(bar.textContent).toMatch(/OD \d+%/)
+    expect(bar.textContent).toMatch(/\d+% OG/)
+  })
+
+  it('yeux ouverts → contrôle conforme ; yeux fermés → avertissement ; non analysé → jamais conforme', async () => {
+    const open = await mount({ scalePxToMm: 0.25 }, EYES_LEVEL, { eyeOpenness: 0.3 })
+    expect(level(open.container, 'eyes')).toBe('ok')
+
+    const closed = await mount({ scalePxToMm: 0.25 }, EYES_LEVEL, { eyeOpenness: 0.05 })
+    expect(level(closed.container, 'eyes')).toBe('warn')
+    expect(check(closed.container, 'eyes').textContent).toContain('reprendre')
+
+    const unknown = await mount()
+    expect(level(unknown.container, 'eyes')).toBe('warn')
+    expect(check(unknown.container, 'eyes').textContent).toContain('non analysé')
   })
 })

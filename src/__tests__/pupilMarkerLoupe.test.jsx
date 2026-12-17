@@ -107,9 +107,14 @@ describe('PupilMarker — loupe de précision', () => {
     fireEvent.pointerMove(window, { clientX: 130, clientY: 158 })
     const loupe = await waitFor(() => container.querySelector('[data-loupe="1"]'))
     const style = loupe.getAttribute('style') || ''
+    // L'image et son filtre vivent dans un calque dédié (data-loupe-image) :
+    // la bulle, elle, ne porte que sa position/forme.
+    const imageLayer = loupe.querySelector('[data-loupe-image="1"]')
+    expect(imageLayer).toBeTruthy()
+    const imageStyle = imageLayer.getAttribute('style') || ''
 
-    const bgSize = /background-size: ([\d.]+)px ([\d.]+)px/.exec(style)
-    const bgPos = /background-position: (-?[\d.]+)px (-?[\d.]+)px/.exec(style)
+    const bgSize = /background-size: ([\d.]+)px ([\d.]+)px/.exec(imageStyle)
+    const bgPos = /background-position: (-?[\d.]+)px (-?[\d.]+)px/.exec(imageStyle)
     const leftPx = parseFloat(/left: (-?[\d.]+)px/.exec(style)[1])
     expect(bgSize && bgPos).toBeTruthy()
 

@@ -2,10 +2,6 @@
 # Python 3.12 (Ubuntu 24.04). Installation :
 #   python3 -m venv backend/venv
 #   backend/venv/bin/pip install -r backend/requirements.txt
-#
-# ⚠️ `pyorbbecsdk` est VOLONTAIREMENT EXCLU : ce SDK de caméra 3D Orbbec n'existe que comme
-#    fichier local (`pip freeze` le liste en `file:///tmp/pyorbbecsdk_v1`, chemin disparu).
-#    Il ne concerne pas l'app clip (il appartient à la branche `v2-3d`).
 absl-py==2.5.0
 annotated-doc==0.0.4
 annotated-types==0.8.0

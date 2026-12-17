@@ -9,10 +9,6 @@ portant un **clip de calibration** (mires espacées de 50 mm), elle calcule :
 - **Angle pantoscopique** et **distance vertex (D'L)** depuis la photo de profil
 - Export **PDF** du résultat (fallback export HTML)
 
-La **v2 (3D)** en développement remplace la photo par une caméra
-[Orbbec Astra Pro](https://www.orbbec.com/products/depth-camera/astra-pro/) (depth + IR)
-pour des mesures directes dans l'espace — voir `VERSIONS.md` et `backend/face3d_proto.py`.
-
 ## Architecture
 
 | Couche | Techno | Emplacement |
@@ -20,9 +16,8 @@ pour des mesures directes dans l'espace — voir `VERSIONS.md` et `backend/face3
 | Frontend | React 19 · Vite 8 · Tailwind 4 · face-api.js | `src/` |
 | Logique métier pure | JS pur, testé (vitest) | `src/core/` |
 | Backend API | FastAPI · MediaPipe FaceLandmarker · OpenCV | `backend/main.py` |
-| Prototypes caméra 3D | pyorbbecsdk v1 (OpenNI) | `backend/orbbec_test.py`, `face3d_proto.py`, `profil_vertex.py` |
 | Scripts de diagnostic (archives) | un-shot expérimentaux | `backend/experiments/` |
-| Clip de calibration | OpenSCAD (3D imprimable) | `design/` |
+| Clip de calibration | STL v23.5 (impression) | `design/` |
 
 Le frontend appelle le backend via le proxy Vite (`/api` → `http://localhost:8000`).
 Sans backend, l'app reste utilisable : détection native/face-api.js en local, calibration
@@ -132,10 +127,10 @@ npm run build      # bundle de production
 
 ## Workflow de mesure
 
-1. **Photo de face** — patient de face avec le clip frontal — 4 mires damier 2×2 : trois équidistantes à 50 mm,
-   une quatrième surélevée (détection par quadruplet).
+1. **Photo de face** — patient de face avec le clip frontal — 5 mires damier 2×2 (clip v23.5) :
+   trois mires basses équidistantes à 50 mm et deux mires hautes à ±25 mm (z = 34,92 mm).
 2. **Photo de profil droit** — pour l'angle pantoscopique et le vertex.
-3. **Calibration** — détection auto des 4 mires faciales (backend) ou placement manuel ; repli sur
+3. **Calibration** — détection auto des 5 mires faciales (backend) ou placement manuel ; repli sur
    les repères estimés par `/api/analyze` si la détection échoue.
 4. **Centrage & monture** — pupilles, centre du nez, rectangles boxing (avec verrouillage
    et miroir), panneau de mesures en temps réel.
@@ -147,17 +142,10 @@ npm run build      # bundle de production
    (écart affiché + échelle impliquée par le placement).
 6. **Résultat** — validation clinique (seuils dans `src/core/validation.js`), export PDF.
 
-## Notes caméra Orbbec (v2 3D)
-
-- L'Astra Pro (PID `0x0403`) est un modèle **OpenNI** : SDK **v1** obligatoire
-  (`pyorbbecsdk`, à compiler — voir l'en-tête de `backend/orbbec_test.py`).
-- Depth en **centimètres** (×10 pour mm) ; plage min **~60 cm** ; USB 2.0 : pas de
-  depth+color simultanés à 640×480.
-- Wrapper : `./backend/run_orbbec.sh backend/face3d_proto.py`
-
 ## Références
 
-- `VERSIONS.md` — état v1 (clip, figée) vs v2 (3D) et profils Hermes associés.
-- `design/` — **archive** des anciens clips imprimables (v3, v4, v8 — OpenSCAD → STL).
-  Le clip de référence courant est la **v19.5**, livrée hors du dépôt
-  (`~/Documents/clip_reference_v19_5.scad`), avec sa note d'impression.
+- `VERSIONS.md` — historique des versions de l'application clip 2D.
+- `design/` — kit d'impression du clip de référence **v23.5** (6 STL + `LISEZ-MOI.md`).
+  Variante **papier** (damiers autocollants + repères gravés) dans
+  `design/clip_v23_5_mode2_papier_reperes/` (STL, planches A4 1:1, `LISEZ-MOI.md`).
+  Les anciennes versions de clip (v3, v4, v8) ont été retirées du dépôt.

@@ -1,8 +1,8 @@
 import { useRef, useState, useCallback, useEffect } from 'react'
 import { Camera, RefreshCw, X, CheckCircle2, AlertTriangle } from 'lucide-react'
-import { classifyCameraFraming, framingGuideMessage } from './core/cameraFraming'
+import { classifyLiveGuidance, guidanceMessage, isBlockingGuidance } from './core/liveGuidance'
 import { scoreSharpness, scoreExposure, decidePhotoQuality, photoQualityMessage } from './core/photoQuality'
-import { detectFaceBoxFromVideo } from './core/faceFallback'
+import { detectFaceBoxFromVideo, detectFaceLandmarksFromVideo } from './core/faceFallback'
 
 // Échantillonne les pixels d'un canvas en niveaux de gris (sous-échantillonné).
 function sampleGrayFromCanvas(ctx, width, height) {
@@ -24,38 +24,46 @@ export default function Webcam({ onCapture, onCancel }) {
   const [error, setError] = useState(null)
   const [facingMode, setFacingMode] = useState('environment')
   const [faceStatus, setFaceStatus] = useState(null) // null | 'ok' | 'bad' | verdict détaillé
+  const [faceGuidance, setFaceGuidance] = useState(null) // métriques du dernier contrôle
   const checkIntervalRef = useRef(null)
 
-  // Vérification périodique de la présence d'un visage
+  // Vérification périodique : cadrage + orientation + clignement
   const checkFace = useCallback(async () => {
     const video = videoRef.current
     if (!video || !video.videoWidth) return
     try {
       let box = null
-      if (typeof window.FaceDetector !== 'undefined') {
-        // 1) API native (Chrome/Edge) — détection fiable
+      let landmarks = null
+      // 1) face-api local : donne la boîte ET les 68 landmarks (guidage enrichi)
+      const rich = await detectFaceLandmarksFromVideo(video)
+      if (rich) {
+        box = rich.box
+        landmarks = rich.landmarks
+      } else if (typeof window.FaceDetector !== 'undefined') {
+        // 2) API native (Chrome/Edge) : boîte seule, suffit au cadrage
         const detector = new window.FaceDetector({ maxDetectedFaces: 1, fastMode: true })
         const faces = await detector.detect(video)
         if (faces.length > 0) box = faces[0].boundingBox
       } else {
-        // 2) Fallback face-api local (iPad/Safari) — détection réelle.
-        // Si rien n'est détecté, on ne JUGMENT PAS le cadrage (pas d'estimation
-        // par proportions qui fausserait le verdict). faceStatus = 'none'.
         box = await detectFaceBoxFromVideo(video)
       }
 
       if (box) {
         setFaceStatus('checking')
-        const verdict = classifyCameraFraming({
+        const guidance = classifyLiveGuidance({
           box,
+          landmarks,
           videoWidth: video.videoWidth,
           videoHeight: video.videoHeight,
         })
-        setFaceStatus(verdict) // 'ok' | 'too_far' | 'too_close' | 'too_offset'
+        setFaceGuidance(guidance)
+        setFaceStatus(guidance.verdict)
       } else {
+        setFaceGuidance(null)
         setFaceStatus('none')
       }
     } catch {
+      setFaceGuidance(null)
       setFaceStatus(null)
     }
   }, [])
@@ -68,12 +76,13 @@ export default function Webcam({ onCapture, onCancel }) {
         checkIntervalRef.current = null
       }
       setFaceStatus(null)
+      setFaceGuidance(null)
       return
     }
     // Première vérification après 500ms (laisse le temps au flux de démarrer)
     const t1 = setTimeout(() => checkFace(), 500)
-    // Puis toutes les 2s
-    checkIntervalRef.current = setInterval(checkFace, 2000)
+    // Puis environ toutes les 1,5 s
+    checkIntervalRef.current = setInterval(checkFace, 1500)
     return () => {
       clearTimeout(t1)
       if (checkIntervalRef.current) {
@@ -90,9 +99,20 @@ export default function Webcam({ onCapture, onCancel }) {
       }
       setError(null)
       const targetMode = mode || facingMode
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: targetMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      })
+      let stream
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: targetMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        })
+      } catch (constraintErr) {
+        // Certaines tablettes refusent les contraintes idéales : on retombe sur
+        // une caméra par défaut plutôt que d'échouer.
+        if (constraintErr?.name === 'OverconstrainedError' || constraintErr?.name === 'NotFoundError') {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true })
+        } else {
+          throw constraintErr
+        }
+      }
       videoRef.current.srcObject = stream
       streamRef.current = stream
       setFacingMode(targetMode)
@@ -138,8 +158,8 @@ export default function Webcam({ onCapture, onCancel }) {
     // Ne bloque la capture QUE sur un verdict de cadrage réel (détection fiable).
     // 'none' / 'checking' / null = pas de visage détecté → on laisse capturer
     // (sinon l'utilisateur resterait bloqué si la détection échoue).
-    if (faceStatus === 'too_far' || faceStatus === 'too_close' || faceStatus === 'too_offset') {
-      setError(framingGuideMessage(faceStatus).replace(/[✅📏🙂🎯🎭]/gu, '').trim() + '. Ajustez et réessayez.')
+    if (isBlockingGuidance(faceStatus)) {
+      setError(guidanceMessage(faceStatus, faceGuidance).replace(/[✅📏🙂🎯🎭👁↔↻]/gu, '').trim() + '. Ajustez et réessayez.')
       return
     }
     const video = videoRef.current
@@ -169,7 +189,7 @@ export default function Webcam({ onCapture, onCancel }) {
     const url = canvas.toDataURL('image/jpeg', 0.95)
     onCapture(url)
     stopCamera()
-  }, [onCapture, stopCamera, facingMode, faceStatus])
+  }, [onCapture, stopCamera, facingMode, faceStatus, faceGuidance])
 
   const isRear = facingMode === 'environment'
 
@@ -235,11 +255,17 @@ export default function Webcam({ onCapture, onCancel }) {
                 style={{ background: 'rgba(0,0,0,0.7)', color: faceStatus === 'ok' ? 'var(--color-green)' : (faceStatus && faceStatus !== 'checking') ? 'var(--color-red)' : 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.1)' }}>
                 {faceStatus === 'ok' && <CheckCircle2 size={10} />}
                 {faceStatus !== 'ok' && faceStatus !== 'checking' && <AlertTriangle size={10} />}
-                {faceStatus === 'ok' ? '✅ ' + framingGuideMessage('ok')
+                {faceStatus === 'ok' ? '✅ ' + guidanceMessage('ok')
                  : faceStatus === 'checking' ? 'Analyse du cadre…'
-                 : framingGuideMessage(faceStatus)}
+                 : guidanceMessage(faceStatus, faceGuidance)}
               </span>
             </div>
+          </div>
+        )}
+        {streaming && faceGuidance?.rollDeg != null && (
+          <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-medium"
+            style={{ background: 'rgba(0,0,0,0.7)', color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>
+            Roulis {faceGuidance.rollDeg.toFixed(1)}°
           </div>
         )}
         {streaming && (

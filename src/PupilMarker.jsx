@@ -18,7 +18,7 @@ const QUALITY_COLOR = { ok: 'var(--color-green)', warn: 'var(--color-gold)', bad
 // de mesure.
 const CORNEA_DARK_LUMA = 75
 
-export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, onRetake, initialLeftEye, initialRightEye, initialBridge }) {
+export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, onRetake, initialLeftEye, initialRightEye, initialBridge, eyeOpenness = null }) {
   // Le clip est le seul à savoir si la prise de vue est retournée (selfie). Sur
   // une image miroir, le côté gauche de l'IMAGE est l'œil GAUCHE du patient.
   const imageMirrored = calibration?.imageMirrored === true
@@ -365,7 +365,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     return (scores.reduce((a, b) => a + b, 0) / scores.length) / imageGray.best
   })()
 
-  const quality = evaluatePhotoQuality({ calibration, leftEye, rightEye, bridge, imageSize, sharpnessRatio })
+  const quality = evaluatePhotoQuality({ calibration, leftEye, rightEye, bridge, imageSize, sharpnessRatio, eyeOpenness })
   const qualityIssues = quality.filter((c) => c.level !== 'ok').length
 
   // Ce que la cascade a RÉELLEMENT produit : c'est ce qui fixe le plafond de
@@ -1102,6 +1102,11 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
                 const estimation = result?.monoEstimation ? ' (est.)' : ''
                 const dpd = formatMm(result?.pdMonoculaireDroit) + estimation
                 const dpg = formatMm(result?.pdMonoculaireGauche) + estimation
+                const odVal = result?.pdMonoculaireDroit
+                const ogVal = result?.pdMonoculaireGauche
+                const splitTotal = Number.isFinite(odVal) && Number.isFinite(ogVal) ? odVal + ogVal : 0
+                // Une estimation (moitié de la DP binoculaire) n'a pas de répartition réelle : pas de barre.
+                const odShare = !result?.monoEstimation && splitTotal > 0 ? (odVal / splitTotal) * 100 : null
                 const pont = formatMm(result?.pont)
                 const hCal = formatMm(result?.hauteurCalibre)
                 const lCalG = formatMm(result?.largeurOG)
@@ -1153,6 +1158,19 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
                       <span style={{ color: '#888', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>DPD (OD)</span>
                       <span style={{ color: '#c9a05a', fontSize: '14px', fontWeight: '600' }}>{dpd} mm</span>
                     </div>
+                    {odShare != null && (
+                      <div data-symmetry-bar="1" style={{ marginTop: '6px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: '#888', marginBottom: '2px' }}>
+                          <span>OD {Math.round(odShare)}%</span>
+                          <span>Répartition</span>
+                          <span>{Math.round(100 - odShare)}% OG</span>
+                        </div>
+                        <div style={{ display: 'flex', height: '4px', borderRadius: '2px', overflow: 'hidden', background: 'rgba(255,255,255,0.12)' }}>
+                          <div style={{ width: `${odShare}%`, background: '#c9a05a' }} />
+                          <div style={{ width: `${100 - odShare}%`, background: '#3b9eff' }} />
+                        </div>
+                      </div>
+                    )}
                     <div style={{ height: '1px', background: 'rgba(201,160,90,0.3)', margin: '6px 0' }} />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
                       <span style={{ color: '#888', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Pont</span>

@@ -80,3 +80,47 @@ export async function detectFaceBoxFromVideo(videoElement: HTMLVideoElement): Pr
     return null
   }
 }
+
+export interface VideoFaceLandmarks {
+  box: FaceBox
+  landmarks: Array<{ x: number; y: number }>
+}
+
+/**
+ * Convertit les positions de landmarks face-api en points simples {x, y}.
+ * Fonction pure, séparée pour être testable sans navigateur.
+ */
+export function normalizeLandmarkPositions(positions: unknown): Array<{ x: number; y: number }> | null {
+  if (!Array.isArray(positions) || positions.length === 0) return null
+  const out: Array<{ x: number; y: number }> = []
+  for (const p of positions) {
+    if (!p || typeof p !== 'object') return null
+    const { x, y } = p as { x?: unknown; y?: unknown }
+    if (typeof x !== 'number' || typeof y !== 'number') return null
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+    out.push({ x, y })
+  }
+  return out
+}
+
+/**
+ * Détecte visage + 68 landmarks face-api sur une vidéo, pour le guidage
+ * caméra en direct (roulis, tête tournée, yeux fermés).
+ * Retourne null si les modèles locaux sont indisponibles ou sans visage.
+ */
+export async function detectFaceLandmarksFromVideo(videoElement: HTMLVideoElement): Promise<VideoFaceLandmarks | null> {
+  try {
+    const fa: any = await loadFaceApi()
+    const opts = new fa.TinyFaceDetectorOptions()
+    const detection = await fa.detectSingleFace(videoElement, opts).withFaceLandmarks()
+    if (!detection) return null
+    const raw = detection.detection?.box ?? detection.box
+    const box = normalizeDetectionBox({ box: raw })
+    const landmarks = normalizeLandmarkPositions(detection.landmarks?.positions)
+    if (!box || !landmarks) return null
+    return { box, landmarks }
+  } catch (err) {
+    console.warn('[faceFallback] face-api landmarks échoués:', (err as Error).message)
+    return null
+  }
+}

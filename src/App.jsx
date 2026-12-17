@@ -397,6 +397,7 @@ export default function App() {
             initialLeftEye={faceData?.left_eye}
             initialRightEye={faceData?.right_eye}
             initialBridge={faceData?.nose}
+            eyeOpenness={faceData?.eye_openness}
           />
         )}
 

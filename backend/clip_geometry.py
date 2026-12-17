@@ -1,4 +1,7 @@
-"""Géométrie de référence du CLIP v19.5 — source unique des cotes.
+"""Géométrie de référence du CLIP — source unique des cotes (modèle courant : v23.5).
+
+Les notes de mesure ci-dessous rappellent l'origine v19.5 (mêmes mires de base) ;
+le modèle courant du kit imprimé est la v23.5 (5 mires faciales, deux mires hautes).
 
 D'où viennent ces valeurs
 -------------------------
@@ -54,7 +57,7 @@ from typing import Dict, List, Optional, Tuple
 import math
 
 # ── Version sous laquelle ce jeu de mires est décrit ─────────────────────────
-CLIP_VERSION = "clip-v19.5-all-checkerboard"
+CLIP_VERSION = "clip-v23.5-all-checkerboard"
 
 # ── Motif : damier 2×2 identique sur les 10 mires ────────────────────────────
 # 2 carreaux NOIRS en diagonale, coins intérieurs se rejoignant À L'AXE de la mire,

@@ -26,12 +26,13 @@ import urllib.request
 import os
 from itertools import combinations
 
-# Géométrie MESURÉE du clip v19.5 (revérifiée sur les STL par
+# Géométrie MESURÉE du clip (modèle courant v23.5, revérifiée sur les STL par
 # tests/test_clip_geometry.py) — source unique des cotes.
 import clip_geometry as clip
 
 # Morphologie du visage — aide esthétique indicative, jamais une mesure clinique.
 from face_shape import analyse_face_shape, pose_from_matrix
+from eye_state import eye_openness
 
 from lateral import (
     LATERAL_MARKER_SPACING_MM,
@@ -66,7 +67,7 @@ def _heavy(fn, *args, **kwargs):
 
 
 # Version de clip déclarée côté backend (doit matcher le clip et l'app)
-CLIP_VERSION = "clip-v19.5-all-checkerboard"
+CLIP_VERSION = clip.CLIP_VERSION
 
 
 def _detect_lateral(image, landmarker=None, known_scale=None, marker_spacing_mm=None):
@@ -202,6 +203,9 @@ class AnalyzeResult(BaseModel):
     # Morphologie du visage (ovale, ronde, carrée…) — aide esthétique, avec
     # niveau de confiance et mention indicative. None si non calculable.
     face_shape: Optional[dict] = None
+    # Ouverture moyenne des yeux (ratio vertical / horizontal, landmarks 478).
+    # Contrôle qualité seul : None si landmarks insuffisants.
+    eye_openness: Optional[float] = None
 
 
 class FaceShapeResult(BaseModel):
@@ -1713,6 +1717,9 @@ async def analyze(file: UploadFile = File(...)):
     # ── Morphologie du visage (aide esthétique, jamais une mesure) ──
     face_shape = _face_shape_from_result(result, w, h)
 
+    # Ouverture des yeux — contrôle qualité (yeux fermés / clignement), indicatif.
+    openness = eye_openness(landmarks, w, h)
+
     return AnalyzeResult(
         width=w, height=h,
         face_detected=True,
@@ -1724,6 +1731,7 @@ async def analyze(file: UploadFile = File(...)):
         interPupillaryPx=round(abs(right_eye["x"] - left_eye["x"])),
         interPupillaryMm=None,  # non mesuré ici (valeur de référence 63mm retirée)
         face_shape=face_shape,
+        eye_openness=round(openness, 3) if openness is not None else None,
     )
 
 
