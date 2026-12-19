@@ -218,13 +218,42 @@ function retroprojeter(h, image) {
 
 /** Mesure dans le plan du clip, ou null si l'homographie n'est pas utilisable. */
 function mesurerDansLePlan(markers, cotes) {
-  if (markers.length < 5 || !markers.slice(0, 5).every(valide)) return null
+  const h = estimateClipPlaneHomography(markers, cotes)
+  if (!h) return null
+  return retroprojeter(h, markers.slice(0, 5))
+}
+
+/**
+ * Homographie H (plan du clip en mm → image en px) estimée sur les cinq mires
+ * faciales. Retourne null si les 5 mires ne sont pas disponibles/valides ou
+ * si le système est dégénéré (repli sur l'échelle scalaire).
+ * @param {Array<{x:number,y:number}>} markers Ordre backend :
+ *   gauche, centre, droite, haute (+25), haute_gauche (−25).
+ * @param {{adjacent?:number,extreme?:number,upper?:number}} [nominal]
+ * @returns {number[]|null} 9 coefficients, en lignes (h33 = 1).
+ */
+export function estimateClipPlaneHomography(markers, nominal = null) {
+  if (!Array.isArray(markers) || markers.length < 5) return null
+  if (!markers.slice(0, 5).every(valide)) return null
+  const cotes = { ...FACIAL_SPANS_NOMINAL_MM, ...(nominal || {}) }
   // Le plan est décrit en (x, z) ; la DLT travaille sur deux coordonnées
   // quelconques, on les nomme donc (x, y).
   const pointsPlan = miresDansLePlan(cotes).map((p) => ({ x: p.x, y: p.z }))
-  const h = estimerHomographie(pointsPlan, markers.slice(0, 5))
-  if (!h) return null
-  return retroprojeter(h, markers.slice(0, 5))
+  return estimerHomographie(pointsPlan, markers.slice(0, 5))
+}
+
+/**
+ * Rétro-projette un point image (px) dans le plan du clip (mm).
+ * Le champ `y` retourné est la HAUTEUR (z du clip).
+ * @param {number[]|null} homography H plan → image (voir ci-dessus)
+ * @returns {{x:number, y:number}|null}
+ */
+export function imageToClipPlane(homography, point) {
+  if (!Array.isArray(homography) || homography.length < 9) return null
+  if (!valide(point)) return null
+  const out = retroprojeter(homography, [point])
+  if (!out || !out[0]) return null
+  return { x: out[0].x, y: out[0].y }
 }
 
 /**

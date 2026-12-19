@@ -4,6 +4,8 @@
  */
 
 import { validateMeasurements } from './validation'
+import { imageToClipPlane } from './facialSpans'
+import { projectPupilPoints } from './poseProjection'
 
 /**
  * Calcule l'échelle pixel→mm à partir des 3 repères de calibration
@@ -171,9 +173,10 @@ export function resolveConfidence({
  * @param {Object} boxOG - {x, y, width, height}
  * @param {Object} boxOD - {x, y, width, height}
  * @param {number} scale - scalePxToMm
+ * @param {{homography?:number[]|null}} [options] - homographie plan du clip → image
  * @returns {number|null} Pont en mm
  */
-export function calculatePont(boxOG, boxOD, scale) {
+export function calculatePont(boxOG, boxOD, scale, { homography = null } = {}) {
   if (!boxOG || !boxOD || !scale) return null
   const wOG = Number(boxOG.width) || 0
   const wOD = Number(boxOD.width) || 0
@@ -186,6 +189,14 @@ export function calculatePont(boxOG, boxOD, scale) {
   const nasalOG = boxOD.x - wOD / 2
   const gapPx = nasalOG - nasalOD
   if (gapPx < 0) return null // calibres croisés / géométrie invalide
+
+  if (homography) {
+    const gauche = imageToClipPlane(homography, { x: nasalOD, y: boxOG.y })
+    const droite = imageToClipPlane(homography, { x: nasalOG, y: boxOD.y })
+    if (gauche && droite) {
+      return Math.round(Math.abs(droite.x - gauche.x) * 10) / 10
+    }
+  }
   return Math.round(gapPx * scale * 10) / 10
 }
 
@@ -196,13 +207,15 @@ export function calculatePont(boxOG, boxOD, scale) {
  * @param {Object} leftEye - pupille côté gauche de l'IMAGE
  * @param {Object} rightEye - pupille côté droit de l'IMAGE
  * @param {number} scale - scalePxToMm
- * @param {{mirrored?:boolean}} [options] - `mirrored` : image retournée
+ * @param {{mirrored?:boolean, homography?:number[]|null}} [options] - `mirrored` :
+ *   image retournée ; `homography` : homographie plan du clip → image (corrige
+ *   perspective et échelle locale au lieu d'une échelle scalaire unique)
  * @returns {Object} { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD }
  *   ⚠️ Convention d'affichage historique : `hauteurMontageOG` porte la hauteur
  *   du verre OD (gauche image) et inversement. `mirrored` échange les quatre
  *   valeurs indexées par côté patient, sans toucher à `hauteurCalibre`.
  */
-export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored = false } = {}) {
+export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored = false, homography = null } = {}) {
   if (!scale) return {
     largeurOD: null, largeurOG: null, hauteurCalibre: null,
     hauteurMontageOG: null, hauteurMontageOD: null
@@ -211,30 +224,71 @@ export function calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale
   const boxOGOk = boxOG && boxOG.width > 0 && boxOG.height > 0
   const boxODOk = boxOD && boxOD.width > 0 && boxOD.height > 0
 
+  // Dimensions du rectangle lues dans le PLAN DU CLIP (mm), via l'homographie.
+  // On projette les milieux des quatre bords : l'écart en x du plan donne la
+  // largeur, l'écart en hauteur (y du plan = z du clip) donne la hauteur.
+  // Null si l'homographie est absente/invalide → repli sur l'échelle scalaire.
+  const planeBox = (box) => {
+    if (!homography || !box) return null
+    const hw = box.width / 2
+    const hh = box.height / 2
+    const leftMid = imageToClipPlane(homography, { x: box.x - hw, y: box.y })
+    const rightMid = imageToClipPlane(homography, { x: box.x + hw, y: box.y })
+    const topMid = imageToClipPlane(homography, { x: box.x, y: box.y - hh })
+    const bottomMid = imageToClipPlane(homography, { x: box.x, y: box.y + hh })
+    if (!leftMid || !rightMid || !topMid || !bottomMid) return null
+    return {
+      widthMm: Math.abs(rightMid.x - leftMid.x),
+      heightMm: Math.abs(bottomMid.y - topMid.y),
+    }
+  }
+
+  // Hauteur de montage lue dans le plan (bas du verre → pupille), en projetant
+  // le bas du verre au x de la pupille.
+  const planeMountHeight = (box, eye) => {
+    if (!homography || !box || !eye) return null
+    const hw = box.width / 2
+    const hh = box.height / 2
+    const x = Math.max(box.x - hw, Math.min(box.x + hw, eye.x))
+    const bottom = imageToClipPlane(homography, { x, y: box.y + hh })
+    const pupil = imageToClipPlane(homography, eye)
+    if (!bottom || !pupil) return null
+    return Math.abs(bottom.y - pupil.y)
+  }
+
   let largeurOD = null, largeurOG = null
   let hauteurCalibre = null
   let hauteurMontageOG = null, hauteurMontageOD = null
 
+  const pOG = boxOGOk ? planeBox(boxOG) : null
+  const pOD = boxODOk ? planeBox(boxOD) : null
+
   if (boxOGOk) {
-    largeurOD = Math.round(boxOG.width * scale * 10) / 10
+    largeurOD = Math.round((pOG ? pOG.widthMm : boxOG.width * scale) * 10) / 10
     if (leftEye) {
       const bottomY = boxOG.y + boxOG.height / 2
-      hauteurMontageOG = Math.round(Math.abs(bottomY - leftEye.y) * scale * 10) / 10
+      const hMm = planeMountHeight(boxOG, leftEye) ?? Math.abs(bottomY - leftEye.y) * scale
+      hauteurMontageOG = Math.round(hMm * 10) / 10
     }
   }
   if (boxODOk) {
-    largeurOG = Math.round(boxOD.width * scale * 10) / 10
+    largeurOG = Math.round((pOD ? pOD.widthMm : boxOD.width * scale) * 10) / 10
     if (rightEye) {
       const bottomY = boxOD.y + boxOD.height / 2
-      hauteurMontageOD = Math.round(Math.abs(bottomY - rightEye.y) * scale * 10) / 10
+      const hMm = planeMountHeight(boxOD, rightEye) ?? Math.abs(bottomY - rightEye.y) * scale
+      hauteurMontageOD = Math.round(hMm * 10) / 10
     }
   }
   if (boxOGOk && boxODOk) {
-    hauteurCalibre = Math.round(((boxOG.height + boxOD.height) / 2) * scale * 10) / 10
+    const h1 = pOG ? pOG.heightMm : boxOG.height * scale
+    const h2 = pOD ? pOD.heightMm : boxOD.height * scale
+    hauteurCalibre = Math.round(((h1 + h2) / 2) * 10) / 10
   } else if (boxOGOk) {
-    hauteurCalibre = Math.round(boxOG.height * scale * 10) / 10
+    const h1 = pOG ? pOG.heightMm : boxOG.height * scale
+    hauteurCalibre = Math.round(h1 * 10) / 10
   } else if (boxODOk) {
-    hauteurCalibre = Math.round(boxOD.height * scale * 10) / 10
+    const h2 = pOD ? pOD.heightMm : boxOD.height * scale
+    hauteurCalibre = Math.round(h2 * 10) / 10
   }
 
   // Image retournée : les quatre valeurs indexées par côté patient s'échangent.
@@ -294,7 +348,8 @@ export function isFrontMeasurementReady({ calibration, leftEye, rightEye, bridge
   if (!scale || !leftEye || !rightEye || !bridge || !boxOG || !boxOD) return false
   if (boxOG.width <= 0 || boxOG.height <= 0 || boxOD.width <= 0 || boxOD.height <= 0) return false
   const monocular = calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
-  return monocular.pdOD != null && monocular.pdOG != null && calculatePont(boxOG, boxOD, scale) != null
+  return monocular.pdOD != null && monocular.pdOG != null
+    && calculatePont(boxOG, boxOD, scale, { homography: calibration?.clipHomography }) != null
 }
 
 /**
@@ -343,20 +398,28 @@ export function computeAllMeasurements(state) {
   }
 
   // DP — indexées par côté PATIENT, même si l'image est retournée.
-  const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(
-    leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
+  // Si la pose 3D est disponible, les pupilles sont reconstruites dans leur
+  // plan (~13 mm derrière le clip) ; sinon repli sur l'échelle scalaire.
+  const projected = calibration?.clipPose
+    ? projectPupilPoints(leftEye, rightEye, bridge, calibration.clipPose)
+    : null
+  const { pdOD, pdOG, pdBinoc } = projected
+    ? calculateMonocularPD(projected.leftEye, projected.rightEye, projected.bridge, 1, { mirrored: imageMirrored })
+    : calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
+  const pdSource = projected && pdBinoc != null ? 'pose' : 'scalar'
 
   // Boxing
   const boxOGOk = boxOG && boxOG.width > 0 && boxOG.height > 0
   const boxODOk = boxOD && boxOD.width > 0 && boxOD.height > 0
   const frameOk = boxOGOk || boxODOk
+  const homography = calibration?.clipHomography || null
 
   // Pont (EIV) via boxing
-  const pontMm = calculatePont(boxOG, boxOD, scale)
+  const pontMm = calculatePont(boxOG, boxOD, scale, { homography })
 
   // Dimensions boxing
   const { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD } =
-    calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored })
+    calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored, homography })
 
   return {
     pd: pdBinoc,
@@ -373,6 +436,7 @@ export function computeAllMeasurements(state) {
     hauteurMontageOD,
     imageMirrored,
     pupilSource,
+    pdSource,
     confiance,
     methode: calibration.source === 'backend_auto'
       ? 'calibration_monture_reference'

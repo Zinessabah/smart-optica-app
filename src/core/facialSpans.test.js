@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   checkFacialSpans,
   spanTone,
+  estimateClipPlaneHomography,
+  imageToClipPlane,
   FACIAL_SPANS_NOMINAL_MM,
   FACIAL_PLANE_MM,
   SPAN_TOLERANCE_PCT,
@@ -156,5 +158,47 @@ describe('spanTone — seuils', () => {
   it('expose les cotes du clip comme source unique', () => {
     expect(FACIAL_SPANS_NOMINAL_MM).toEqual({ adjacent: 50, extreme: 100, upper: 50 })
     expect(FACIAL_PLANE_MM).toEqual({ barZ: 3.0, upperZ: 34.92 })
+  })
+})
+
+describe('homographie du plan du clip — réutilisation pour le boxing', () => {
+  it('estime H sur une projection affine et rétro-projette exactement', () => {
+    const h = estimateClipPlaneHomography(MIresSynthetiques)
+    expect(h).not.toBeNull()
+    const coin = imageToClipPlane(h, { x: 299, y: 700 })
+    expect(coin.x).toBeCloseTo(-50, 6)
+    expect(coin.y).toBeCloseTo(3, 6)
+    const haute = imageToClipPlane(h, { x: 599, y: 644 })
+    expect(haute.x).toBeCloseTo(25, 6)
+    expect(haute.y).toBeCloseTo(34.92, 6)
+  })
+
+  it('gère une vraie perspective et retrouve un point quelconque du plan', () => {
+    const H = [4, 0.2, 500, 0.1, 4, 700, 0.0005, 0.0002, 1]
+    const planPts = [
+      { x: -50, z: 3 }, { x: 0, z: 3 }, { x: 50, z: 3 },
+      { x: 25, z: 34.92 }, { x: -25, z: 34.92 },
+    ]
+    const projeter = (p) => {
+      const w = H[6] * p.x + H[7] * p.z + H[8]
+      return {
+        x: (H[0] * p.x + H[1] * p.z + H[2]) / w,
+        y: (H[3] * p.x + H[4] * p.z + H[5]) / w,
+      }
+    }
+    const mires = planPts.map(projeter)
+    const hEst = estimateClipPlaneHomography(mires)
+    expect(hEst).not.toBeNull()
+    const cible = projeter({ x: 17, z: 21 })
+    const out = imageToClipPlane(hEst, cible)
+    expect(out.x).toBeCloseTo(17, 4)
+    expect(out.y).toBeCloseTo(21, 4)
+  })
+
+  it('refuse une homographie sans les 5 mires ou avec un point invalide', () => {
+    expect(estimateClipPlaneHomography(MIresSynthetiques.slice(0, 4))).toBeNull()
+    expect(estimateClipPlaneHomography([...MIresSynthetiques.slice(0, 4), null])).toBeNull()
+    expect(imageToClipPlane(null, { x: 1, y: 2 })).toBeNull()
+    expect(imageToClipPlane(estimateClipPlaneHomography(MIresSynthetiques), { x: NaN, y: 2 })).toBeNull()
   })
 })

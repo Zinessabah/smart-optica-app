@@ -5,6 +5,7 @@ import PrecisionLoupe from './components/PrecisionLoupe'
 import MeasureRuler from './components/MeasureRuler'
 import { detectFace } from './core/faceDetection'
 import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, mirrorBox, resolveLensDiameter, DEFAULT_LENS_DIAMETER_MM, isFrontMeasurementReady, resolveConfidence } from './core/optics'
+import { projectPupilPoints } from './core/poseProjection'
 // Contrôles objectifs (netteté relative, inclinaison, alignement) — à ne pas
 // confondre avec core/photoQuality.ts qui note la PRISE DE VUE (flou/exposition).
 import { eyeRegions, evaluatePhotoQuality, gridSharpness, blockSharpness, meanLuminanceRegions } from './core/photoChecks'
@@ -396,8 +397,16 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
 
     // DP monoculaires + binoculaire — distance euclidienne (core).
     // `mirrored` garantit que les valeurs restent indexées par côté PATIENT.
-    const { pdOD, pdOG, pdBinoc } = calculateMonocularPD(
-      leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
+    // Si la pose 3D est disponible, les pupilles sont reconstruites dans leur
+    // plan (~13 mm derrière le clip) ; sinon repli sur l'échelle scalaire.
+    const homography = calibration?.clipHomography || null
+    const projected = calibration?.clipPose
+      ? projectPupilPoints(leftEye, rightEye, bridge, calibration.clipPose)
+      : null
+    const { pdOD, pdOG, pdBinoc } = projected
+      ? calculateMonocularPD(projected.leftEye, projected.rightEye, projected.bridge, 1, { mirrored: imageMirrored })
+      : calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
+    const pdSource = projected && pdBinoc != null ? 'pose' : 'scalar'
 
     // Sans pont posé : repli historique = moitié de la DP binoculaire, signalé
     // comme une ESTIMATION et non comme une mesure.
@@ -415,9 +424,9 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     const frameOk = boxOGOk || boxODOk
 
     // Pont (EIV) + dimensions boxing — core, testé
-    const pontMm = calculatePont(boxOG, boxOD, scale)
+    const pontMm = calculatePont(boxOG, boxOD, scale, { homography })
     const { largeurOD, largeurOG, hauteurCalibre, hauteurMontageOG, hauteurMontageOD } =
-      calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored })
+      calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, scale, { mirrored: imageMirrored, homography })
 
     // Diamètre du verre à commander — 100% MANUEL, centré sur la PUPILLE (centre optique).
     // Ne dépend PAS du rectangle boxing : le Ø est une décision de l'opticien, centrée sur la
@@ -441,6 +450,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
       confiance,
       imageMirrored: calibration?.imageMirrored ?? null,
       pupilSource,
+      pdSource,
       monoEstimation,
       methode: !calibration
         ? 'marquage_manuel'
@@ -797,13 +807,24 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     )
     }
 
-  // Création d'une boîte par sa pastille : posée autour du nez, la seconde se
-  // génère en miroir au verrouillage (comportement historique conservé).
-  // Depuis l'homogénéisation, aucun bouton d'outil n'est nécessaire.
+  // Création d'une boîte par sa pastille. Si l'autre boîte existe déjà,
+  // la nouvelle est sa COPIE EN MIROIR par rapport au centre du nez (mêmes
+  // dimensions, même y) : on ne repart pas d'une boîte par défaut de 45×35 mm.
+  // Sans autre boîte, la boîte par défaut est créée autour du nez.
   const createBox = useCallback((which) => {
     if (which === 'boxOG' ? boxOG : boxOD) return
     const b = currentPosRef.current.bridge
     if (!b) return
+    const other = which === 'boxOG' ? boxOD : boxOG
+    if (other) {
+      const mirrored = mirrorBox(b, other)
+      if (mirrored) {
+        if (which === 'boxOG') setBoxOG(mirrored)
+        else setBoxOD(mirrored)
+        boxDuplicated.current = true
+        return
+      }
+    }
     const def = getDefaultBoxSize()
     const r = { x: b.x + (which === 'boxOG' ? -def.width / 2 : def.width / 2), y: b.y,
                 width: def.width, height: def.height }

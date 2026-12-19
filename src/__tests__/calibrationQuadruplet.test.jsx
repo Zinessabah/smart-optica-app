@@ -241,6 +241,47 @@ describe('CalibrationOverlay — clip v19.5 à 4 mires', () => {
     for (const c of cellules) expect(c.textContent).toMatch(/[+-]0\.00 %/)
   })
 
+  it('transmet l’homographie du plan et la pose 3D au calibrage validé', async () => {
+    const pose = {
+      rvec: [0.1, -0.2, 0.3],
+      tvec: [0, 0, 700],
+      focal_px: 3200,
+      width: 1000,
+      height: 1333,
+    }
+    reponse.value = { ...detection(5), pose }
+    const onCalibrated = vi.fn()
+    const { container } = render(
+      <CalibrationOverlay imageUrl="blob:fake" onCalibrated={onCalibrated} onSkip={() => {}} />
+    )
+    await waitFor(() =>
+      expect(container.querySelector('[data-detect="method"]')?.textContent)
+        .toMatch(/Détection serveur/))
+    const valider = [...container.querySelectorAll('button')]
+      .find((b) => /Valider la calibration/.test(b.textContent))
+    fireEvent.click(valider)
+
+    const payload = onCalibrated.mock.calls[0][0]
+    expect(Array.isArray(payload.clipHomography)).toBe(true)
+    expect(payload.clipHomography).toHaveLength(9)
+    expect(payload.clipPose).toEqual(pose)
+  })
+
+  it('à 4 mires (pas de plan déterminé), clipHomography reste null', async () => {
+    const onCalibrated = vi.fn()
+    reponse.value = detection(4, { n_points: 4, roll_deg: 0.1, roll_consistent: true })
+    const { container } = render(
+      <CalibrationOverlay imageUrl="blob:fake" onCalibrated={onCalibrated} onSkip={() => {}} />
+    )
+    await waitFor(() =>
+      expect(container.querySelector('[data-detect="method"]')?.textContent)
+        .toMatch(/Détection serveur/))
+    const valider = [...container.querySelectorAll('button')]
+      .find((b) => /Valider la calibration/.test(b.textContent))
+    fireEvent.click(valider)
+    expect(onCalibrated.mock.calls[0][0].clipHomography).toBeNull()
+  })
+
   it('ne dépend plus de l’échelle scalaire quand le plan est déterminé', async () => {
     // Mêmes mires, échelle 0,2645 (+5,8 %) : la mesure dans le plan du clip
     // ne la consulte pas. L'échelle reste le rôle du damier ; ce contrôle-ci

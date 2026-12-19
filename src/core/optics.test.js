@@ -533,3 +533,93 @@ describe('Optics Core Functions', () => {
     })
   })
 })
+describe('Boxing et pont — correction par homographie du plan du clip', () => {
+  // Projection fronto-parallèle synthétique : 1 mm = 4 px, origine image (500,500).
+  const H = [4, 0, 500, 0, 4, 500, 0, 0, 1]
+  // Verre de 50×30 mm, centres à ±30 mm → largeur 200 px, hauteur 120 px.
+  // Bords internes à ±5 mm → pont réel 10 mm (40 px).
+  const boxOG = { x: 380, y: 500, width: 200, height: 120 }
+  const boxOD = { x: 620, y: 500, width: 200, height: 120 }
+  const leftEye = { x: 380, y: 500 }
+  const rightEye = { x: 620, y: 500 }
+
+  it('mesure largeur/hauteur dans le plan, pas avec l’échelle scalaire fausse', () => {
+    // Échelle scalaire volontairement fausse (+20 %) : l'homographie doit primer.
+    const r = calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, 0.3, { homography: H })
+    expect(r.largeurOD).toBe(50)
+    expect(r.largeurOG).toBe(50)
+    expect(r.hauteurCalibre).toBe(30)
+    expect(r.hauteurMontageOG).toBe(15)
+    expect(r.hauteurMontageOD).toBe(15)
+  })
+
+  it('mesure le pont dans le plan (10 mm) au lieu de 12 mm par échelle scalaire', () => {
+    expect(calculatePont(boxOG, boxOD, 0.3, { homography: H })).toBe(10)
+    expect(calculatePont(boxOG, boxOD, 0.3)).toBe(12)
+  })
+
+  it('sans homographie, le comportement scalaire existant est inchangé', () => {
+    const r = calculateBoxingDimensions(boxOG, boxOD, leftEye, rightEye, 0.25)
+    expect(r.largeurOD).toBe(50)
+    expect(r.hauteurCalibre).toBe(30)
+    expect(calculatePont(boxOG, boxOD, 0.25)).toBe(10)
+  })
+
+  it('gère le miroir aussi avec homographie', () => {
+    const asym = { boxOG: { ...boxOG, width: 160 }, boxOD: { ...boxOD, width: 240 } }
+    const normal = calculateBoxingDimensions(asym.boxOG, asym.boxOD, leftEye, rightEye, 0.1, { homography: H })
+    const miroir = calculateBoxingDimensions(asym.boxOG, asym.boxOD, leftEye, rightEye, 0.1, { homography: H, mirrored: true })
+    expect(normal.largeurOD).toBe(40)
+    expect(normal.largeurOG).toBe(60)
+    expect(miroir.largeurOD).toBe(normal.largeurOG)
+    expect(miroir.largeurOG).toBe(normal.largeurOD)
+  })
+})
+
+describe('DP — reconstruction dans le plan des pupilles par la pose', () => {
+  // Même pose synthétique que poseProjection.test : R = Rx(-90°), t=(0,0,700).
+  const pose = {
+    rvec: [-Math.PI / 2, 0, 0],
+    tvec: [0, 0, 700],
+    focal_px: 3200,
+    width: 4032,
+    height: 3024,
+  }
+  const CX = 4032 / 2
+  const CY = 4032 * 0.4
+  const pixel = (x, planeY, z) => {
+    const Z = 700 - planeY
+    return { x: (3200 * x) / Z + CX, y: (3200 * z) / Z + CY }
+  }
+  // Pupilles réelles à x = ±32 mm dans le plan des pupilles (y = −13,75 mm).
+  const leftEye = pixel(-32, -13.75, 0)
+  const rightEye = pixel(32, -13.75, 0)
+  const bridge = pixel(0, -13.75, 0)
+
+  it('computeAllMeasurements utilise la pose et retrouve 64 mm', () => {
+    const result = computeAllMeasurements({
+      imageSize: { width: 4032, height: 3024 },
+      calibration: { scalePxToMm: 0.2, source: 'backend_auto', clipPose: pose },
+      leftEye, rightEye, bridge,
+      boxOG: { x: 380, y: 500, width: 200, height: 120 },
+      boxOD: { x: 620, y: 500, width: 200, height: 120 },
+      imageMirrored: false,
+    })
+    expect(result.pd).toBe(64)
+    expect(result.pdMonoculaireDroit).toBe(32)
+    expect(result.pdMonoculaireGauche).toBe(32)
+    expect(result.pdSource).toBe('pose')
+  })
+
+  it('sans pose, repli sur l’échelle scalaire (pas de régression)', () => {
+    const result = computeAllMeasurements({
+      imageSize: { width: 4032, height: 3024 },
+      calibration: { scalePxToMm: 0.2, source: 'backend_auto' },
+      leftEye, rightEye, bridge,
+      boxOG: { x: 380, y: 500, width: 200, height: 120 },
+      boxOD: { x: 620, y: 500, width: 200, height: 120 },
+      imageMirrored: false,
+    })
+    expect(result.pd).toBeCloseTo(Math.abs(rightEye.x - leftEye.x) * 0.2, 1)
+  })
+})

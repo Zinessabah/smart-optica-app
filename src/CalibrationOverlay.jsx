@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { RotateCcw, Check, SkipForward, AlertTriangle, Loader2, Settings2, Camera, Ruler, ZoomIn } from 'lucide-react'
 import { analyzeCalibration } from './services/api'
 import { resolveValidatedCalibration, calculateScale } from './core/optics'
-import { checkFacialSpans } from './core/facialSpans'
+import { checkFacialSpans, estimateClipPlaneHomography } from './core/facialSpans'
 import { calibrateFromKnownDistance } from './core/noClipCalibration'
 import PrecisionLoupe from './components/PrecisionLoupe'
 
@@ -157,6 +157,9 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
             // droit et l'œil gauche. `null` = signature illisible, on n'affirme rien.
             imageMirrored: apiResult.image_mirrored ?? null,
             orientationPrise: apiResult.orientation_prise_de_vue ?? null,
+            // Pose 3D de la caméra (chemins 2D+PnP) : permet de reconstruire
+            // les pupilles dans leur plan (~13 mm derrière le clip).
+            clipPose: apiResult.pose ?? null,
           }
           setDebugInfo({
             ...scaleInfo,
@@ -413,11 +416,17 @@ export default function CalibrationOverlay({ imageUrl, onCalibrated, onSkip, onR
       manuallyAdjustedRef.current,
     )
     if (!scaleData) return
+    // Homographie du plan du clip estimée sur les mires courantes (5 mires
+    // nécessaires). Elle corrige perspective et échelle locale pour le boxing
+    // et le pont ; null → repli sur l'échelle scalaire.
+    const clipHomography = estimateClipPlaneHomography([...points, ...infoMarkers])
     // Le miroir et la confiance serveur viennent de la DÉTECTION, pas de
     // l'échelle : même si l'opticien a retouché un point (échelle manuelle),
     // l'orientation de la prise de vue reste connue et doit suivre.
     onCalibrated({
       ...scaleData,
+      clipHomography,
+      clipPose: autoMeta?.clipPose ?? scaleData.clipPose ?? null,
       imageMirrored: autoMeta?.imageMirrored ?? scaleData.imageMirrored ?? null,
       orientationPrise: autoMeta?.orientationPrise ?? scaleData.orientationPrise ?? null,
       backendConfidence: autoMeta?.backendConfidence ?? scaleData.backendConfidence ?? null,

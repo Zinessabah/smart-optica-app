@@ -329,3 +329,63 @@ describe('PupilMarker — barre de commandes', () => {
     expect(container.querySelector('[data-markerid="left"]').parentElement.style.left).toBe(avant)
   })
 })
+
+describe('PupilMarker — le deuxième rectangle est la copie miroir du premier', () => {
+  beforeEach(() => {
+    stubImageLoad()
+    Element.prototype.getBoundingClientRect = function () {
+      return { x: 0, y: 0, left: 0, top: 0, right: CW, bottom: CH, width: CW, height: CH, toJSON() {} }
+    }
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: CW })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: CH })
+    if (!Element.prototype.setPointerCapture) Element.prototype.setPointerCapture = () => {}
+    if (!Element.prototype.releasePointerCapture) Element.prototype.releasePointerCapture = () => {}
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reprend dimensions, y et position en miroir du premier rectangle', async () => {
+    const utils = render(
+      <PupilMarker imageUrl="blob:fake" calibration={{ scalePxToMm: 0.25 }}
+        initialLeftEye={{ x: 400, y: 500 }} initialRightEye={{ x: 600, y: 500 }}
+        initialBridge={{ x: 500, y: 760 }}
+        onConfirm={() => {}} onBack={() => {}} />
+    )
+    const { container } = utils
+    await waitFor(() => expect(container.querySelector('#pupil-image-container')).toBeTruthy())
+    await waitFor(() => expect(container.querySelector('[data-chip="boxOG"]').disabled).toBe(false))
+
+    // 1) Première boîte autour de l'œil droit (image gauche) puis redimensionnement
+    fireEvent.click(container.querySelector('[data-chip="boxOG"]'))
+    await waitFor(() => expect(container.querySelector('[data-chip="boxOG"]').textContent).toContain('✓'))
+    const handles1 = container.querySelectorAll('[data-box-handle]')
+    expect(handles1.length).toBe(5)
+
+    const se = container.querySelector('[data-box-handle="se"]')
+    fireEvent.pointerDown(se, { clientX: 200, clientY: 200, pointerId: 1 })
+    fireEvent.pointerMove(se, { clientX: 230, clientY: 220, pointerId: 1 })
+    fireEvent.pointerUp(se, { clientX: 230, clientY: 220, pointerId: 1 })
+
+    const box1Move = handles1[0].getAttribute('style')
+    const box1Rect = container.querySelector('svg rect[stroke-dasharray="3 2"]').getAttribute('width')
+
+    // 2) Création de la deuxième boîte : elle doit être le miroir de la première
+    fireEvent.click(container.querySelector('[data-chip="boxOD"]'))
+    await waitFor(() => expect(container.querySelectorAll('[data-box-handle]').length).toBe(10))
+
+    const moves = container.querySelectorAll('[data-box-handle="move"]')
+    const leftPct = (el) => parseFloat(/left: ([-\d.]+)%/.exec(el.getAttribute('style'))[1])
+    const topPct = (el) => parseFloat(/top: ([-\d.]+)%/.exec(el.getAttribute('style'))[1])
+    const c1 = leftPct(moves[0])
+    const c2 = leftPct(moves[1])
+    // Miroir par rapport au centre du nez (x = 500 / 1000 = 50%) : c1 + c2 = 100%
+    expect(c1 + c2).toBeCloseTo(100, 1)
+    expect(topPct(moves[1])).toBeCloseTo(topPct(moves[0]), 3)
+
+    const rects = container.querySelectorAll('svg rect[stroke-dasharray="3 2"]')
+    expect(rects.length).toBe(2)
+    expect(parseFloat(rects[1].getAttribute('width'))).toBeCloseTo(parseFloat(box1Rect), 4)
+    expect(parseFloat(rects[1].getAttribute('height')))
+      .toBeCloseTo(parseFloat(container.querySelectorAll('svg rect[stroke-dasharray="3 2"]')[0].getAttribute('height')), 4)
+    expect(box1Move).toBeTruthy()
+  })
+})

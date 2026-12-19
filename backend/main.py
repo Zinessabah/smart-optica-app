@@ -257,6 +257,12 @@ class CalibrationResult(BaseModel):
     # conclut pas. Sans cela, une mesure monoculaire inverse gauche et droite.
     image_mirrored: bool = False
     orientation_prise_de_vue: Optional[str] = None
+    # Pose caméra issue du chemin 2D + PnP (rvec, tvec, focale, profondeur).
+    # Permet au front de reconstruire les pupilles dans LEUR plan (~13 mm
+    # derrière le plan du clip) au lieu d'appliquer l'échelle du clip.
+    # None pour les chemins historiques sans pose : le front retombe alors
+    # sur l'échelle scalaire.
+    pose: Optional[dict] = None
 
 
 class ProfileResult(BaseModel):
@@ -1613,6 +1619,44 @@ def health():
     return {"status": "ok", "service": "smart-optica-api"}
 
 
+def _calibration_pose_payload(result, width: int, height: int) -> Optional[dict]:
+    """Extrait une pose caméra compacte et sérialisable du résultat de détection.
+
+    `detect_facial_par_pose` renvoie `pose` = dict du solveur PnP, qui contient
+    lui-même `pose = {rvec, tvec, profondeur_centre_mm}` sous `raw["pose"]`.
+    On accepte aussi une forme plate pour ne pas dépendre du détail interne.
+    """
+    raw = result.get("pose") if isinstance(result, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    inner = raw.get("pose") if isinstance(raw.get("pose"), dict) else raw
+    focal = raw.get("focal_px") or result.get("focal_px")
+    rvec = inner.get("rvec")
+    tvec = inner.get("tvec")
+    if not focal or not isinstance(rvec, (list, tuple)) or not isinstance(tvec, (list, tuple)):
+        return None
+    if len(rvec) != 3 or len(tvec) != 3:
+        return None
+    try:
+        payload = {
+            "rvec": [float(v) for v in rvec],
+            "tvec": [float(v) for v in tvec],
+            "focal_px": float(focal),
+            "profondeur_centre_mm": (
+                float(inner["profondeur_centre_mm"])
+                if inner.get("profondeur_centre_mm") is not None else None
+            ),
+            "width": int(width),
+            "height": int(height),
+        }
+    except (TypeError, ValueError):
+        return None
+    nombres = payload["rvec"] + payload["tvec"] + [payload["focal_px"]]
+    if not all(math.isfinite(v) for v in nombres) or payload["focal_px"] <= 0:
+        return None
+    return payload
+
+
 @app.post("/api/analyze-calibration", response_model=CalibrationResult)
 async def analyze_calibration(file: UploadFile = File(...)):
     """
@@ -1641,6 +1685,7 @@ async def analyze_calibration(file: UploadFile = File(...)):
         facial_quad_check=result.get("facial_quad_check"),
         image_mirrored=result.get("image_mirrored", False),
         orientation_prise_de_vue=result.get("orientation_prise_de_vue"),
+        pose=_calibration_pose_payload(result, w, h),
     )
 
 
