@@ -114,7 +114,7 @@ export const FRAME_SHAPES = [
     id: 'aviateur',
     label: 'Aviateur',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 56, lensHeight: 48, bridge: 15, rim: 2.2,
+    lensWidth: 58, lensHeight: 48, bridge: 16, rim: 2.2,
     doubleBridge: true,
     lensPath: aviatorLensPath,
   },
@@ -122,42 +122,42 @@ export const FRAME_SHAPES = [
     id: 'papillon',
     label: 'Papillon',
     sections: ['femme'],
-    lensWidth: 52, lensHeight: 40, bridge: 16, rim: 2.4,
+    lensWidth: 54, lensHeight: 40, bridge: 16, rim: 2.4,
     lensPath: butterflyLensPath,
   },
   {
     id: 'ronde',
     label: 'Ronde',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 46, lensHeight: 46, bridge: 18, rim: 2.2,
+    lensWidth: 50, lensHeight: 46, bridge: 20, rim: 2.2,
     lensPath: (w, h) => ellipsePath(w, h),
   },
   {
     id: 'ovale',
     label: 'Ovale',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 50, lensHeight: 38, bridge: 17, rim: 2.1,
+    lensWidth: 52, lensHeight: 38, bridge: 18, rim: 2.1,
     lensPath: (w, h) => ellipsePath(w, h),
   },
   {
     id: 'carree',
     label: 'Carrée',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 50, lensHeight: 42, bridge: 17, rim: 2.6,
+    lensWidth: 53, lensHeight: 42, bridge: 18, rim: 2.6,
     lensPath: (w, h) => roundedRectPath(w, h, w * 0.2),
   },
   {
     id: 'rectangulaire',
     label: 'Rectangulaire',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 52, lensHeight: 34, bridge: 17, rim: 2.2,
+    lensWidth: 55, lensHeight: 34, bridge: 17, rim: 2.2,
     lensPath: (w, h) => roundedRectPath(w, h, h * 0.16),
   },
   {
     id: 'wayfarer',
     label: 'Wayfarer',
     sections: ['adulte'],
-    lensWidth: 52, lensHeight: 42, bridge: 17, rim: 3.0,
+    lensWidth: 54, lensHeight: 42, bridge: 17, rim: 3.0,
     lensPath: (w, h) => roundedPolygonPath([
       [-w * 0.5, -h * 0.45],
       [w * 0.5, -h * 0.48],
@@ -169,7 +169,7 @@ export const FRAME_SHAPES = [
     id: 'clubmaster',
     label: 'Clubmaster',
     sections: ['femme', 'adulte'],
-    lensWidth: 50, lensHeight: 42, bridge: 16, rim: 1.4,
+    lensWidth: 51, lensHeight: 42, bridge: 19, rim: 1.4,
     browMm: 4.2,
     lensPath: (w, h) => roundedRectPath(w, h, w * 0.18),
   },
@@ -203,7 +203,7 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
   const rim = shape.rim * s
   const hw = lensWidth / 2
   const cx = (lensWidth + bridge) / 2 // centre d'un verre depuis le centre monture
-  const endpiece = Math.max(1.4, rim * 0.9)
+  const endpiece = Math.max(2.5, shape.rim * 1.4) * s
   const outer = cx + hw + endpiece
   const lensD = shape.lensPath(lensWidth, lensHeight)
   const right = `translate(${round(cx)} 0)`
