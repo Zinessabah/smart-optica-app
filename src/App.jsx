@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Ruler, Camera, Upload, History, ArrowLeft, ScanFace, Glasses } from 'lucide-react'
+import { Ruler, Camera, Upload, History, ArrowLeft, ScanFace, Glasses, ChevronRight } from 'lucide-react'
 import PhotoPicker from './PhotoPicker'
 import ProfileMeasure from './ProfileMeasure'
 import CalibrationOverlay from './CalibrationOverlay'
@@ -38,11 +38,16 @@ function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn }) 
     if (requestNativePhotos()) return
     onStart('camera')
   }, [onStart])
-  const card = "flex flex-col items-center rounded-2xl border cursor-pointer transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+
+  const card = "w-full flex items-center gap-3.5 rounded-2xl border text-left cursor-pointer transition-all duration-200 hover:-translate-y-px active:scale-[0.99]"
+  const cardStyle = { background: 'var(--color-card)', borderColor: 'var(--color-border)' }
+  const chevron = <ChevronRight size={18} className="shrink-0" style={{ color: 'var(--color-text-dim)' }} />
+  const groupLabel = "flex items-center gap-2.5 text-[10px] font-bold uppercase tracking-[0.14em] mb-2.5 mx-0.5"
+
   return (
-    <div className="space-y-4 animate-fade-in">
-      <div className="text-center space-y-1 mb-2">
-        <h1 className="text-xl font-bold" style={{ color: 'var(--color-text)', fontFamily: "'Playfair Display', Georgia, serif" }}>
+    <div className="max-w-lg mx-auto animate-fade-in">
+      <div className="text-center space-y-1 mb-6">
+        <h1 className="text-2xl font-bold" style={{ color: 'var(--color-text)', fontFamily: "'Playfair Display', Georgia, serif" }}>
           Smart Optica
         </h1>
         <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
@@ -50,72 +55,100 @@ function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn }) 
         </p>
       </div>
 
-      <button onClick={handleTakeTwoPhotos} className={card}
-        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-col items-center py-12 px-6" style={{ minHeight: 180 }}>
-          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{ background: 'var(--color-gold-bg)' }}>
-            <Camera size={28} style={{ color: 'var(--color-gold)' }} />
-          </div>
-          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Prendre 2 photos</span>
-          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
-            {isNativeApp()
-              ? 'Face + Profil, caméra à niveaux'
-              : isIOSDevice()
-                ? "Face + Profil, appareil photo de l'iPad"
-                : "Face + Profil avec l'appareil"}
-          </span>
-        </div>
-      </button>
+      {/* ── Centrage : parcours principal ── */}
+      <section className="mb-5">
+        <h2 className={groupLabel} style={{ color: 'var(--color-text-dim)' }}>
+          Centrage
+          <span className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
+        </h2>
 
-      <button onClick={() => onStart('upload')} className={card}
-        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-col items-center py-12 px-6" style={{ minHeight: 180 }}>
-          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{ background: 'var(--color-gold-bg)' }}>
-            <Upload size={28} style={{ color: 'var(--color-gold)' }} />
+        <button onClick={handleTakeTwoPhotos} className={`${card} px-4 py-[18px]`}
+          style={{ background: 'linear-gradient(135deg, rgba(201,160,90,0.16), var(--color-card) 60%)', borderColor: 'rgba(201,160,90,0.45)' }}>
+          <div className="w-[50px] h-[50px] rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: 'var(--color-gold)' }}>
+            <Camera size={24} style={{ color: 'var(--color-bg)' }} />
           </div>
-          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Télécharger 2 photos</span>
-          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>Face + Profil depuis la galerie</span>
-        </div>
-      </button>
+          <div className="flex-1 min-w-0">
+            <span className="block text-base font-medium" style={{ color: 'var(--color-text)' }}>Prendre 2 photos</span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+              {isNativeApp()
+                ? 'Face + Profil, caméra à niveaux'
+                : isIOSDevice()
+                  ? "Face + Profil, appareil photo de l'iPad"
+                  : "Face + Profil avec l'appareil"}
+            </span>
+          </div>
+          {chevron}
+        </button>
 
-      <button onClick={onRealityAugmented} className={card}
-        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-col items-center py-10 px-6" style={{ minHeight: 150 }}>
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
-            style={{ background: 'rgba(124,58,237,0.12)' }}>
-            <ScanFace size={24} style={{ color: '#7c3aed' }} />
+        <button onClick={() => onStart('upload')} className={`${card} px-4 py-3 mt-2.5`} style={cardStyle}>
+          <div className="w-[38px] h-[38px] rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: 'var(--color-gold-bg)' }}>
+            <Upload size={18} style={{ color: 'var(--color-gold)' }} />
           </div>
-          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Réalité augmentée</span>
-          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
-            Forme du visage & montures conseillées
-          </span>
-        </div>
-      </button>
+          <div className="flex-1 min-w-0">
+            <span className="block text-[15px] font-medium" style={{ color: 'var(--color-text)' }}>Télécharger 2 photos</span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>Face + Profil depuis la galerie</span>
+          </div>
+          {chevron}
+        </button>
+      </section>
 
-      <button onClick={onVirtualTryOn} className={card}
-        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-col items-center py-10 px-6" style={{ minHeight: 150 }}>
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
-            style={{ background: 'rgba(124,58,237,0.12)' }}>
-            <Glasses size={24} style={{ color: '#7c3aed' }} />
-          </div>
-          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Essayage virtuel</span>
-          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
-            Essaie des montures sur une photo
-          </span>
-        </div>
-      </button>
+      {/* ── Réalité augmentée : deux outils côte à côte ── */}
+      <section className="mb-5">
+        <h2 className={groupLabel} style={{ color: 'var(--color-text-dim)' }}>
+          Réalité augmentée
+          <span className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
+        </h2>
 
-      <button onClick={onHistory} className={card}
-        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-col items-center py-8 px-6" style={{ minHeight: 120 }}>
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3" style={{ background: 'var(--color-gold-bg)' }}>
-            <History size={24} style={{ color: 'var(--color-gold)' }} />
-          </div>
-          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Historique des mesures</span>
-          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>Voir les centrages enregistrés</span>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button onClick={onRealityAugmented} className={`${card} flex-col items-start gap-2.5 p-3.5 min-h-[128px]`} style={cardStyle}>
+            <div className="w-[38px] h-[38px] rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'rgba(124,58,237,0.14)' }}>
+              <ScanFace size={19} style={{ color: '#a78bfa' }} />
+            </div>
+            <div className="min-w-0">
+              <span className="block text-sm font-medium" style={{ color: 'var(--color-text)' }}>Morphologie du visage</span>
+              <span className="block text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--color-text-muted)' }}>
+                Forme & montures conseillées
+              </span>
+            </div>
+          </button>
+
+          <button onClick={onVirtualTryOn} className={`${card} flex-col items-start gap-2.5 p-3.5 min-h-[128px]`} style={cardStyle}>
+            <div className="w-[38px] h-[38px] rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'rgba(124,58,237,0.14)' }}>
+              <Glasses size={19} style={{ color: '#a78bfa' }} />
+            </div>
+            <div className="min-w-0">
+              <span className="block text-sm font-medium" style={{ color: 'var(--color-text)' }}>Essayage virtuel</span>
+              <span className="block text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--color-text-muted)' }}>
+                Essaie des montures sur photo
+              </span>
+            </div>
+          </button>
         </div>
-      </button>
+      </section>
+
+      {/* ── Suivi ── */}
+      <section>
+        <h2 className={groupLabel} style={{ color: 'var(--color-text-dim)' }}>
+          Suivi
+          <span className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
+        </h2>
+
+        <button onClick={onHistory} className={`${card} px-4 py-3`} style={cardStyle}>
+          <div className="w-[38px] h-[38px] rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: 'var(--color-gold-bg)' }}>
+            <History size={18} style={{ color: 'var(--color-gold)' }} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <span className="block text-[15px] font-medium" style={{ color: 'var(--color-text)' }}>Historique des mesures</span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>Voir les centrages enregistrés</span>
+          </div>
+          {chevron}
+        </button>
+      </section>
     </div>
   )
 }
@@ -366,7 +399,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={`flex-1 w-full px-4 py-4 animate-fade-in ${step === 'home' && view !== 'history' ? '' : 'max-w-2xl mx-auto'}`}>
+      <main className="flex-1 w-full px-4 py-4 animate-fade-in max-w-2xl mx-auto">
         {view === 'history' && <HistoryPage onBackToHome={() => setView('home')} />}
 
         {step === 'home' && view !== 'history' && (
