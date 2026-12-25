@@ -1,11 +1,12 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Ruler, Camera, Upload, History, ArrowLeft, ScanFace } from 'lucide-react'
+import { Ruler, Camera, Upload, History, ArrowLeft, ScanFace, Glasses } from 'lucide-react'
 import PhotoPicker from './PhotoPicker'
 import ProfileMeasure from './ProfileMeasure'
 import CalibrationOverlay from './CalibrationOverlay'
 import PupilMarker from './PupilMarker'
 import ResultCard from './ResultCard'
 import RealityAugmentedPage from './pages/RealityAugmentedPage'
+import VirtualTryOnPage from './pages/VirtualTryOnPage'
 import { analyzeImage, checkHealth } from './services/api'
 import AuthScreen from './components/AuthScreen'
 import HistoryPage from './pages/HistoryPage'
@@ -17,7 +18,7 @@ import { isNativeApp, requestNativePhotos } from './core/nativeBridge'
 import { isIOSDevice } from './core/cameraCapture'
 
 // ── Écran d'accueil simplifié ──
-function HomeScreen({ onStart, onHistory, onRealityAugmented }) {
+function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn }) {
   /**
    * Bouton « Prendre 2 photos ».
    *
@@ -87,6 +88,20 @@ function HomeScreen({ onStart, onHistory, onRealityAugmented }) {
           <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Réalité augmentée</span>
           <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
             Forme du visage & montures conseillées
+          </span>
+        </div>
+      </button>
+
+      <button onClick={onVirtualTryOn} className={card}
+        style={{ background: 'var(--color-card)', borderColor: 'var(--color-border)' }}>
+        <div className="flex flex-col items-center py-10 px-6" style={{ minHeight: 150 }}>
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
+            style={{ background: 'rgba(124,58,237,0.12)' }}>
+            <Glasses size={24} style={{ color: '#7c3aed' }} />
+          </div>
+          <span className="text-base font-medium" style={{ color: 'var(--color-text)' }}>Essayage virtuel</span>
+          <span className="text-xs mt-1" style={{ color: 'var(--color-text-muted)' }}>
+            Essaie des montures sur une photo
           </span>
         </div>
       </button>
@@ -359,10 +374,13 @@ export default function App() {
             onStart={handleStart}
             onHistory={() => setView('history')}
             onRealityAugmented={() => setStep('ar')}
+            onVirtualTryOn={() => setStep('tryon')}
           />
         )}
 
         {step === 'ar' && <RealityAugmentedPage onBack={() => setStep('home')} />}
+
+        {step === 'tryon' && <VirtualTryOnPage onBack={() => setStep('home')} />}
 
         {step === 'photo' && (
           <div className="space-y-4">

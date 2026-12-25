@@ -202,7 +202,6 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
   const bridge = shape.bridge * s
   const rim = shape.rim * s
   const hw = lensWidth / 2
-  const hh = lensHeight / 2
   const cx = (lensWidth + bridge) / 2 // centre d'un verre depuis le centre monture
   const endpiece = Math.max(1.4, rim * 0.9)
   const outer = cx + hw + endpiece
