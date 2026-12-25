@@ -2,6 +2,9 @@
 Smart Optica — Administration des comptes (CRUD admin)
 Endpoints réservés au rôle "admin".
 """
+import os
+import shutil
+
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import or_, func
@@ -159,5 +162,22 @@ def delete_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Utilisateur introuvable")
+    # Suppression explicite des données liées AVANT l'utilisateur : SQLite n'applique
+    # pas ON DELETE CASCADE sans PRAGMA foreign_keys, et PostgreSQL le fait mais la
+    # suppression explicite reste correcte sur les deux moteurs.
+    from measurements import Measurement, UPLOAD_ROOT as MEASUREMENTS_UPLOAD_ROOT
+    from captures import Capture, UPLOAD_ROOT as CAPTURES_UPLOAD_ROOT
+
+    db.query(Measurement).filter(Measurement.user_id == user_id).delete(
+        synchronize_session=False)
+    db.query(Capture).filter(Capture.user_id == user_id).delete(
+        synchronize_session=False)
     db.delete(user)
     db.commit()
+
+    # Les fichiers sur disque ne disparaissent pas avec la ligne DB : on retire le
+    # dossier de l'utilisateur dans chaque racine d'upload (mesures + captures).
+    for root in {MEASUREMENTS_UPLOAD_ROOT, CAPTURES_UPLOAD_ROOT}:
+        user_dir = os.path.join(str(root), str(user_id))
+        if os.path.isdir(user_dir):
+            shutil.rmtree(user_dir, ignore_errors=True)

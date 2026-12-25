@@ -105,8 +105,10 @@ def _detect_lateral(image, landmarker=None, known_scale=None, marker_spacing_mm=
         image, landmarker, known_scale=known_scale, marker_spacing_mm=marker_spacing_mm)
 
 from image_quality import (
+    MAX_IMAGE_BYTES,
+    check_image_dimensions,
     check_resolution,
-    validate_image_bytes,
+    validate_image_payload,
     KIND_FACE,
     KIND_PROFILE,
 )
@@ -118,7 +120,7 @@ log = logging.getLogger("smart-optica")
 app = FastAPI(title="Smart Optica API", version="1.0.0")
 
 # Auth multi-utilisateurs (JWT + PostgreSQL)
-from auth import router as auth_router, get_current_user  # noqa: E402
+from auth import router as auth_router, get_current_user, User  # noqa: E402
 from admin import admin as admin_router  # noqa: E402
 from measurements import measurements_router  # noqa: E402
 # Pont de collecte de l'application Android (`ma.smartoptica.levelcam`).
@@ -282,13 +284,27 @@ class ProfileResult(BaseModel):
 
 def decode_image(data: bytes) -> np.ndarray:
     # Validation partagée (image_quality) — la MÊME que celle de la sauvegarde des
-    # photos : signature réelle, jamais l'extension.
-    validate_image_bytes(data)
+    # photos : plafond d'octets, signature réelle, plafond de pixels (en-tête lu
+    # avant décodage pour ne pas allouer sur une bombe de décompression).
+    validate_image_payload(data)
     arr = np.frombuffer(data, np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(400, "Format d'image invalide")
+    check_image_dimensions(img.shape[1], img.shape[0])
     return img
+
+
+async def _read_upload_limited(file: UploadFile) -> bytes:
+    """Lit un upload en refusant au-delà du plafond, sans charger tout le corps en RAM."""
+    if file.size is not None and file.size > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            413, f"Image trop volumineuse : {file.size} octets, maximum {MAX_IMAGE_BYTES}.")
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            413, f"Image trop volumineuse : maximum {MAX_IMAGE_BYTES} octets.")
+    return data
 
 
 def to_px(pt, w, h):
@@ -1658,12 +1674,12 @@ def _calibration_pose_payload(result, width: int, height: int) -> Optional[dict]
 
 
 @app.post("/api/analyze-calibration", response_model=CalibrationResult)
-async def analyze_calibration(file: UploadFile = File(...)):
+async def analyze_calibration(file: UploadFile = File(...), _: User = Depends(get_current_user)):
     """
     Analyse une image pour détecter les 3 mires de calibration (cercles damier 2×2).
     Utilise HoughCircles + vérification du motif checkerboard.
     """
-    contents = await file.read()
+    contents = await _read_upload_limited(file)
     img = decode_image(contents)
     h, w, _ = img.shape
     check_resolution(w, h, KIND_FACE)
@@ -1717,9 +1733,9 @@ def _face_shape_from_result(result, w: int, h: int) -> Optional[dict]:
 
 
 @app.post("/api/analyze", response_model=AnalyzeResult)
-async def analyze(file: UploadFile = File(...)):
+async def analyze(file: UploadFile = File(...), _: User = Depends(get_current_user)):
     """Analyse une photo de visage → retourne pupilles, nez, calibration estimée."""
-    contents = await file.read()
+    contents = await _read_upload_limited(file)
     img = decode_image(contents)
     h, w, _ = img.shape
     check_resolution(w, h, KIND_FACE)
@@ -1781,7 +1797,7 @@ async def analyze(file: UploadFile = File(...)):
 
 
 @app.post("/api/analyze-face", response_model=FaceShapeResult)
-async def analyze_face(file: UploadFile = File(...)):
+async def analyze_face(file: UploadFile = File(...), _: User = Depends(get_current_user)):
     """Analyse MORPHOLOGIQUE seule — parcours « Réalité augmentée ».
 
     Aucune mesure clinique, donc aucun seuil métrologique de 2000 px : une
@@ -1789,7 +1805,7 @@ async def analyze_face(file: UploadFile = File(...)):
     Le seuil de 640 px évite seulement de faire tourner MediaPipe sur une
     vignette inutilisable.
     """
-    contents = await file.read()
+    contents = await _read_upload_limited(file)
     img = decode_image(contents)
     h, w, _ = img.shape
 
@@ -1893,148 +1909,28 @@ async def morphology_feedback(payload: MorphologyFeedbackIn,
     return {"ok": True, "id": record["id"], "confirmed": record["confirmed"]}
 
 
-def detect_temple_angle(image: np.ndarray, roi_x0: int, roi_x1: int, roi_y0: int, roi_y1: int) -> Optional[float]:
-    """
-    Détecte l'angle de la branche (temple) dans la photo de profil.
-    
-    La branche est une ligne quasi-horizontale allant de la charnière vers l'oreille.
-    On utilise Canny + HoughLines dans la ROI de la tempe droite.
-    
-    Retourne l'angle en degrés par rapport à l'horizontale (0° = horizontale, >0 = descend vers la droite).
-    """
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    roi = gray[roi_y0:roi_y1, roi_x0:roi_x1]
-    
-    # Edge detection adaptatif
-    blurred = cv2.GaussianBlur(roi, (5, 5), 0)
-    edges = cv2.Canny(blurred, 30, 100)
-    
-    # HoughLines — chercher des lignes dans la ROI
-    lines = cv2.HoughLines(edges, 1, np.pi / 180, threshold=40)
-    
-    if lines is None:
-        return None
-    
-    # Filtrer les lignes quasi-horizontales (0° ± 25°)
-    angles = []
-    for line in lines:
-        rho, theta = line[0]
-        angle_deg = np.degrees(theta) - 90  # theta est l'angle normal, on veut l'angle de la ligne
-        # Normaliser entre -90 et 90
-        if angle_deg < -90:
-            angle_deg += 180
-        elif angle_deg > 90:
-            angle_deg -= 180
-        
-        # Garder les lignes proches de l'horizontale
-        if abs(angle_deg) < 25:
-            angles.append(angle_deg)
-    
-    if not angles:
-        return None
-    
-    # Médiane pour robustesse
-    return float(np.median(angles))
+# Helpers d'analyse de profil déplacés dans `profile_analysis.py` ; ces fines
+# enveloppes gardent le point d'injection `main.landmarker` (monkeypatché par les tests
+# et initialisé au démarrage) et l'API historique des tests.
+from profile_analysis import (  # noqa: E402
+    LANDMARKS_NOT_PROVIDED as _LANDMARKS_NON_FOURNIS,
+    compute_pantoscopic_angle,
+    detect_profile_landmarks as _detect_profile_landmarks_impl,
+    detect_temple_angle,
+    estimate_vertex_distance as _estimate_vertex_distance_impl,
+)
 
 
-def compute_pantoscopic_angle(markers_px: list, scale_known: Optional[float] = None, temple_angle_deg: Optional[float] = None) -> float:
-    """
-    Calcule l'angle pantoscopique par l'angle RELATIF entre :
-    - La droite des 2 marqueurs latéraux (plan du verre)
-    - La branche (temple)
-    
-    Cette méthode est insensible à l'angle de prise de vue.
-    
-    Si temple_angle_deg est None, utilise la méthode absolue (par rapport à la verticale).
-    """
-    if len(markers_px) < 2:
-        return 0.0
-
-    dx_px = markers_px[1][0] - markers_px[0][0]
-    dy_px = markers_px[1][1] - markers_px[0][1]
-    
-    if dy_px == 0:
-        return 0.0
-    
-    # Angle du plan du verre par rapport à l'HORIZONTALE
-    # arctan2(dy, dx) → 90° si vertical pur, 0° si horizontal pur
-    lens_angle_from_horiz = abs(np.degrees(np.arctan2(dy_px, dx_px)))
-    
-    if temple_angle_deg is not None:
-        # Méthode relative : pantoscopic = 90° - |lens_horiz - temple_horiz|
-        # Temple est quasi-horizontal (0°), lens est quasi-vertical (90°)
-        # Si lens penche en avant, son angle horizontal diminue
-        relative = 90.0 - abs(lens_angle_from_horiz - abs(temple_angle_deg))
-        return round(max(0.0, min(relative, 30.0)), 1)
-    else:
-        # Méthode absolue : pantoscopic = 90° - lens_angle_from_horiz
-        return round(max(0.0, 90.0 - lens_angle_from_horiz), 1)
+def _detect_profile_landmarks(image: np.ndarray):
+    return _detect_profile_landmarks_impl(image, landmarker)
 
 
-def estimate_vertex_distance(image: np.ndarray, markers: list, scale_mm_per_px: float) -> Optional[float]:
-    """
-    Estime la distance vertex (D'L) à partir de la photo de profil
-    et des landmarks MediaPipe.
-
-    Retourne la distance en mm, ou None si le visage n'est pas détecté.
-    """
-    h, w, _ = image.shape
-
-    # Essayer la détection faciale avec MediaPipe
-    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-    result = landmarker.detect(mp_img)
-
-    if not result.face_landmarks:
-        return None
-
-    landmarks = result.face_landmarks[0]
-    count = len(landmarks)
-
-    # Position de la cornée (iris) en coordonnées relatives
-    # 468 = iris gauche, 473 = iris droit
-    # En photo de profil droit, on voit surtout l'œil droit
-    if count > 473:
-        cornea = landmarks[473]  # œil droit (visible de profil)
-    elif count > 468:
-        cornea = landmarks[468]  # œil gauche (peut-être partiellement visible)
-    else:
-        return None
-
-    # Position de la tempe / bord du visage
-    # 234 = tempe gauche, 454 = tempe droite
-    temple_idx = 454 if count > 454 else 234
-    temple = landmarks[temple_idx]
-
-    # En photo de profil, on calcule la distance entre l'œil et le plan du clip
-    # Le clip est sur la monture, au niveau de l'arête du nez
-    # Approximation : la distance horizontale entre le centre de l'iris
-    # et la ligne des marqueurs latéraux
-
-    # Coordonnées en pixels
-    cornea_x_px = cornea.x * w
-    cornea_y_px = cornea.y * h
-
-    # La ligne des marqueurs latéraux (verticale)
-    # On prend le centre des 2 marqueurs
-    marker_avg_x = (markers[0][0] + markers[1][0]) / 2
-    marker_avg_y = (markers[0][1] + markers[1][1]) / 2
-
-    # Distance horizontale entre la cornée et le plan du clip
-    dx_px = abs(cornea_x_px - marker_avg_x)
-    dy_px = abs(cornea_y_px - marker_avg_y)
-
-    # Le clip est sur le côté TEMPLE de la monture (visible de profil)
-    # La cornée est derrière le plan du verre
-    # En photo de profil, la cornée est vers la gauche du clip (patient regardant vers la gauche)
-    # ou vers la droite (patient regardant vers la droite)
-
-    # Distance géométrique brute iris → plan des mires, sans correction empirique.
-    # NB : l'iris MediaPipe approxime le plan cornée — c'est une estimation d'image,
-    # pas une mesure optique corrigée.
-    vertex_mm = dx_px * scale_mm_per_px
-
-    return round(max(vertex_mm, 0.0), 1)
+def estimate_vertex_distance(image: np.ndarray, markers: list, scale_mm_per_px: float,
+                             face_landmarks=_LANDMARKS_NON_FOURNIS) -> Optional[float]:
+    return _estimate_vertex_distance_impl(
+        image, markers, scale_mm_per_px,
+        face_landmarks=face_landmarks, landmarker=landmarker,
+    )
 
 
 # ── Endpoints profil ──
@@ -2049,7 +1945,7 @@ class VertexRequest(BaseModel):
 
 
 @app.post("/api/compute-vertex")
-async def compute_vertex(req: VertexRequest):
+async def compute_vertex(req: VertexRequest, _: User = Depends(get_current_user)):
     """
     Calcule la distance vertex à partir des points placés manuellement.
     
@@ -2074,7 +1970,7 @@ async def compute_vertex(req: VertexRequest):
 
 
 @app.post("/api/analyze-profile", response_model=ProfileResult)
-async def analyze_profile(request: Request, file: UploadFile = File(...), scale_mm_per_px: Optional[float] = Form(None), spacing_mm: Optional[float] = Form(None)):
+async def analyze_profile(request: Request, file: UploadFile = File(...), scale_mm_per_px: Optional[float] = Form(None), spacing_mm: Optional[float] = Form(None), _: User = Depends(get_current_user)):
     """
     Analyse une photo de PROFIL DROIT du patient avec le clip de calibration.
     Détecte les 2 marqueurs latéraux (damier 2×2, 5 mm, 25 mm — clip v19.5) sur la face latérale du clip.
@@ -2086,7 +1982,7 @@ async def analyze_profile(request: Request, file: UploadFile = File(...), scale_
     `scale_mm_per_px` (échelle frontale), quand il est fourni, n'est transmis au détecteur que
     comme **ordre d'essai** — il ne peut plus invalider une détection juste.
     """
-    contents = await file.read()
+    contents = await _read_upload_limited(file)
     # D'où vient la requête : le port et le Referer disent QUELLE version de l'app l'envoie
     # (dev server 5173, prévisualisation d'un dist, autre page…). Indispensable pour distinguer
     # « le service se trompe » de « l'app en face n'est pas celle qu'on croit ».
@@ -2153,20 +2049,21 @@ async def analyze_profile(request: Request, file: UploadFile = File(...), scale_
     temple_y1 = min(h, max(markers_px[0][1], markers_px[1][1]) + 60)
     temple_x0 = min(markers_px[0][0], markers_px[1][0]) - 40
     temple_x1 = min(w, max(markers_px[0][0], markers_px[1][0]) + 200)
-    temple_angle = detect_temple_angle(img, temple_x0, temple_x1, temple_y0, temple_y1)
+    # Détection de la branche (OpenCV, sync) hors de la boucle d'événements.
+    temple_angle = await run_in_threadpool(
+        _heavy, detect_temple_angle, img, temple_x0, temple_x1, temple_y0, temple_y1)
     log.info(f"  Branche: angle détecté = {temple_angle}° (ROI x=[{temple_x0},{temple_x1}] y=[{temple_y0},{temple_y1}])")
 
     # 4. Angle pantoscopique — méthode relative branche↔plan verre
     pantoscopic = compute_pantoscopic_angle(markers_px, scale, temple_angle)
 
-    # 4. Distance vertex (D'L) — via MediaPipe
-    vertex = await run_in_threadpool(_heavy, estimate_vertex_distance, img, markers_px, scale)
+    # 5. Détection faciale MediaPipe — UNE seule inférence pour le vertex ET face_detected
+    face_landmarks = await run_in_threadpool(_heavy, _detect_profile_landmarks, img)
+    face_detected = bool(face_landmarks)
 
-    # 5. Détection faciale
-    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-    face_result = await run_in_threadpool(_heavy, landmarker.detect, mp_img)
-    face_detected = bool(face_result.face_landmarks)
+    # 6. Distance vertex (D'L) — réutilise la détection ci-dessus
+    vertex = await run_in_threadpool(
+        _heavy, estimate_vertex_distance, img, markers_px, scale, face_landmarks)
 
     log.info(f"Profil: scale={scale:.4f} mm/px, angle_pantoscopique={pantoscopic}°, vertex={vertex}mm, face={face_detected}")
 

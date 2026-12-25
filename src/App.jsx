@@ -10,7 +10,8 @@ import { analyzeImage, checkHealth } from './services/api'
 import AuthScreen from './components/AuthScreen'
 import HistoryPage from './pages/HistoryPage'
 import { getToken, fetchMe, clearSession } from './services/auth'
-import { serializeSession, restoreSession, isStepResumable, SESSION_KEY } from './core/sessionPersistence'
+import { restoreSession, isStepResumable, SESSION_KEY } from './core/sessionPersistence'
+import { loadSessionState, saveSessionState, clearSessionState } from './core/sessionStore'
 import { readCaptureIds, loadCapturePair } from './core/captureBridge'
 import { isNativeApp, requestNativePhotos } from './core/nativeBridge'
 import { isIOSDevice } from './core/cameraCapture'
@@ -128,19 +129,40 @@ export default function App() {
   const [serverConnected, setServerConnected] = useState(false)
   const [authState, setAuthState] = useState('checking') // 'checking' | 'anon' | 'auth'
   const [view, setView] = useState('home') // 'home' | 'history'
+  // La session complète (photos comprises) vit dans IndexedDB ; la lecture est
+  // asynchrone. Tant qu'elle n'a pas eu lieu, on n'écrit rien (sinon l'état
+  // initial écraserait la session sauvegardée) et on n'affiche pas l'accueil.
+  const [sessionReady, setSessionReady] = useState(false)
 
-  // ── Sauvegarde continue de la session (idempotente, tolérante au quota) ──
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.localStorage) return
+    let alive = true
+    loadSessionState()
+      .then((saved) => {
+        if (!alive) return
+        if (saved && isStepResumable(saved.step, saved)) {
+          setStep(saved.step)
+          setPhotoSource(saved.photoSource || null)
+          setMeasurements(saved.measurements || null)
+          setImageData(saved.imageData || null)
+          setProfileImageUrl(saved.profileImageUrl || null)
+          setCalibration(saved.calibration || null)
+          setFaceData(saved.faceData || null)
+        }
+        setSessionReady(true)
+      })
+      .catch(() => { if (alive) setSessionReady(true) })
+    return () => { alive = false }
+  }, [])
+
+  // ── Sauvegarde continue de la session (IndexedDB, repli localStorage) ──
+  useEffect(() => {
+    if (!sessionReady) return
     // On ne persiste que les étapes actives ; on ne sauvegarde pas le state d'auth.
-    const raw = serializeSession({
+    saveSessionState({
       step, photoSource, imageData, profileImageUrl,
       calibration, measurements, faceData,
-    })
-    if (raw) {
-      try { window.localStorage.setItem(SESSION_KEY, raw) } catch { /* quota */ }
-    }
-  }, [step, photoSource, imageData, profileImageUrl, calibration, measurements, faceData])
+    }).catch(() => { /* stockage indisponible : le parcours continue */ })
+  }, [sessionReady, step, photoSource, imageData, profileImageUrl, calibration, measurements, faceData])
 
   // Vérification de session au démarrage
   useEffect(() => {
@@ -245,13 +267,11 @@ export default function App() {
     setStep('home'); setMeasurements(null); setImageData(null)
     setProfileImageUrl(null); setCalibration(null)
     setFaceData(null); setPhotoSource(null)
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try { window.localStorage.removeItem(SESSION_KEY) } catch { /* ignore */ }
-    }
+    clearSessionState().catch(() => { /* ignore */ })
   }, [])
 
   // Garde d'authentification (après tous les hooks)
-  if (authState === 'checking') {
+  if (authState === 'checking' || !sessionReady) {
     return (
       <div className="min-h-screen flex items-center justify-center"
         style={{ background: 'var(--color-bg)' }}>

@@ -6,6 +6,7 @@ import PrecisionLoupe from './components/PrecisionLoupe'
 import { calculatePantoscopicAngle, calculatePantoscopicAngleWithBase, isProfileMeasurementReady } from './core/profileGeometry'
 import MeasureRuler from './components/MeasureRuler'
 import { analyzeProfile } from './services/api'
+import { getToken } from './services/auth'
 import { seedFromProfile, evalClipTriangle, LATERAL_SPACING_MM } from './core/profileSeed'
 
 // ── Poignée de drag DÉPORTÉE (design validé par Driss) ──
@@ -466,7 +467,8 @@ export default function ProfileMeasure({ imageUrl, onCapture, onSkip, onBack }) 
         setVerifyLine(prev => (poseManuelleRef.current ? prev : markersFromSeed(found)))
       } catch (err) {
         // Le motif exact compte : « échec réseau » ne dit pas si le service a répondu 500, renvoyé
-        // du HTML (mauvais proxy) ou si rien n'est parti. L'API lève « API profile error: <statut> ».
+        // du HTML (mauvais proxy) ou si rien n'est parti. L'API lève le détail du serveur
+        // (ou « Analyse du profil : <statut> » à défaut), avec err.status renseigné.
         if (alive) {
           setDiag(d => ({ ...d, etape: `échec — ${(err && err.message) || err}` }))
           setSeedStatus('failed')
@@ -501,9 +503,13 @@ export default function ProfileMeasure({ imageUrl, onCapture, onSkip, onBack }) 
     setVertexError(null)
     setVertexMm(null)
     try {
+      const token = typeof localStorage !== 'undefined' ? getToken() : null
       const res = await fetchWithTimeout('/api/compute-vertex', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           cornea_x: vertexLine[0].x, cornea_y: vertexLine[0].y,
           lens_back_x: vertexLine[1].x, lens_back_y: vertexLine[1].y,

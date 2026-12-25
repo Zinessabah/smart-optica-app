@@ -20,7 +20,7 @@ from jose import jwt, JWTError
 import bcrypt
 import time
 from collections import defaultdict
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import Optional
 from sqlalchemy import String, Boolean, DateTime, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
@@ -38,6 +38,19 @@ JWT_SECRET = os.environ.get("JWT_SECRET")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.environ.get("JWT_EXPIRE_HOURS", "72"))
 ENV = os.environ.get("APP_ENV", "development").lower()
+
+
+def public_registration_open() -> bool:
+    """Inscription publique autorisée ?
+
+    Fermée par défaut en production ; réouvrable explicitement avec
+    ALLOW_PUBLIC_REGISTER=1. Ouverte en développement/test.
+    Les comptes sont créés par l'administrateur (`/api/admin/users`) en production.
+    """
+    raw = os.environ.get("ALLOW_PUBLIC_REGISTER")
+    if raw is not None:
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    return ENV != "production"
 
 # En production, le secret JWT doit être explicite — jamais la valeur par défaut.
 IS_RELAXED_DEFAULT = os.environ.get("ALLOW_INSECURE_JWT", "0") == "1"
@@ -118,8 +131,7 @@ class UserOut(BaseModel):
     name: str
     role: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TokenOut(BaseModel):
@@ -178,6 +190,10 @@ def _rate_limited(request: Request) -> None:
     now = time.time()
     # Retirer les entrées hors fenêtre
     cutoff = now - _LOGIN_WINDOW
+    if len(_hits) > 1000:
+        # Purge des IP inactives : sans cela, le dict en mémoire ne fait que grandir.
+        for other in [k for k, v in _hits.items() if not v or v[-1] <= cutoff]:
+            _hits.pop(other, None)
     _hits[ip] = [t for t in _hits[ip] if t > cutoff]
     if len(_hits[ip]) >= _LOGIN_LIMIT:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
@@ -185,8 +201,19 @@ def _rate_limited(request: Request) -> None:
     _hits[ip].append(now)
 
 
+@router.get("/config")
+def auth_config():
+    """Options publiques lues par l'écran de connexion (aucune donnée sensible)."""
+    return {"public_registration": public_registration_open()}
+
+
 @router.post("/register", response_model=UserOut, status_code=201)
 def register(request: Request, data: RegisterIn, db: Session = Depends(get_db)):
+    if not public_registration_open():
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Inscription publique désactivée — contactez l'administrateur.",
+        )
     _rate_limited(request)
     existing = db.query(User).filter(User.email == data.email.lower()).first()
     if existing:

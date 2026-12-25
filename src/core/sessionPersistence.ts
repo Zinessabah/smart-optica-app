@@ -33,9 +33,8 @@ const STEP_REQUIREMENTS: Record<string, string[]> = {
 /**
  * Sérialise l'état vers une chaîne JSON prête pour localStorage.
  */
-export function serializeSession(state: SessionState): string | null {
-  if (!state) return null
-  const clean: SessionState = {
+export function toStoredSession(state: SessionState): SessionState {
+  return {
     step: state.step,
     photoSource: state.photoSource ?? null,
     imageData: state.imageData ?? null,
@@ -45,8 +44,12 @@ export function serializeSession(state: SessionState): string | null {
     faceData: state.faceData ?? null,
     savedAt: Date.now(),
   }
+}
+
+export function serializeSession(state: SessionState): string | null {
+  if (!state) return null
   try {
-    return JSON.stringify(clean)
+    return JSON.stringify(toStoredSession(state))
   } catch {
     return null // trop gros (quota) — on ne persiste rien
   }

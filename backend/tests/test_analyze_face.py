@@ -8,6 +8,13 @@ photo directement dans l'application.
 import cv2
 import numpy as np
 
+from .conftest import login, register
+
+
+def _auth(client):
+    register(client, "ar@test.ma", "AR")
+    return {"Authorization": f"Bearer {login(client, 'ar@test.ma')}"}
+
 
 def _jpeg(img: np.ndarray) -> bytes:
     ok, buf = cv2.imencode(".jpg", img)
@@ -19,6 +26,7 @@ def test_morphologie_refuse_une_vignette(client):
     img = np.zeros((200, 200, 3), np.uint8)
     res = client.post(
         "/api/analyze-face",
+        headers=_auth(client),
         files={"file": ("vignette.jpg", _jpeg(img), "image/jpeg")},
     )
     assert res.status_code == 422
@@ -29,6 +37,7 @@ def test_morphologie_accepte_une_photo_sans_visage(client):
     img = np.full((800, 800, 3), 128, np.uint8)
     res = client.post(
         "/api/analyze-face",
+        headers=_auth(client),
         files={"file": ("grise.jpg", _jpeg(img), "image/jpeg")},
     )
     assert res.status_code == 200
@@ -43,6 +52,7 @@ def test_endpoint_clinique_garde_son_seuil_2000(client):
     img = np.full((1080, 1920, 3), 128, np.uint8)
     res = client.post(
         "/api/analyze",
+        headers=_auth(client),
         files={"file": ("webcam.jpg", _jpeg(img), "image/jpeg")},
     )
     assert res.status_code == 422

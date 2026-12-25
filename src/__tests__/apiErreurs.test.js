@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { analyzeCalibration } from '../services/api'
+import { analyzeCalibration, analyzeImage, analyzeFaceShape, analyzeProfile, sendMorphologyFeedback } from '../services/api'
 
 // ⚠️ Ce fichier protège une distinction que rien ne testait, et dont l'absence a
 // coûté plusieurs heures de diagnostic : l'écran de calibration présentait un
@@ -20,6 +20,7 @@ describe('analyzeCalibration — trois échecs, trois traitements', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     delete global.fetch
+    delete global.localStorage
   })
 
   it('rend le corps de la réponse quand tout va bien', async () => {
@@ -55,5 +56,58 @@ describe('analyzeCalibration — trois échecs, trois traitements', () => {
     // C'est cette absence de `status` qui distingue « pas de réseau » de
     // « le serveur a répondu qu'il n'a pas pu ». Ne pas lui en donner un.
     expect(err.status).toBeUndefined()
+  })
+})
+
+
+describe('authentification des appels d’analyse', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete global.fetch
+    delete global.localStorage
+  })
+
+  it('joint le jeton de session à chaque analyse (y compris vertex via services)', async () => {
+    global.localStorage = { getItem: (k) => (k === 'so_token' ? 'jeton-test' : null) }
+    const appels = []
+    mockFetch(async (url, options) => {
+      appels.push({ url, options })
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    await analyzeCalibration(blob)
+    await analyzeImage(blob)
+    await analyzeFaceShape(blob)
+    await analyzeProfile(blob)
+    await sendMorphologyFeedback({ source: 'ar' })
+
+    expect(appels).toHaveLength(5)
+    for (const { options } of appels) {
+      expect(options.headers.Authorization).toBe('Bearer jeton-test')
+    }
+    // sendMorphologyFeedback garde son Content-Type JSON.
+    expect(appels[4].options.headers['Content-Type']).toBe('application/json')
+  })
+
+  it('propage le détail backend et le code HTTP pour le profil', async () => {
+    mockFetch(async () => ({
+      ok: false,
+      status: 422,
+      json: async () => ({ detail: 'Impossible de détecter les 2 marqueurs latéraux.' }),
+    }))
+    const err = await analyzeProfile(blob).catch((e) => e)
+    expect(err.status).toBe(422)
+    expect(err.message).toContain('2 marqueurs latéraux')
+  })
+
+  it('propage le détail backend pour la calibration', async () => {
+    mockFetch(async () => ({
+      ok: false,
+      status: 413,
+      json: async () => ({ detail: 'Image trop volumineuse' }),
+    }))
+    const err = await analyzeCalibration(blob).catch((e) => e)
+    expect(err.status).toBe(413)
+    expect(err.message).toBe('Image trop volumineuse')
   })
 })

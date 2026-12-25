@@ -33,3 +33,35 @@ export function buildPdfPhotoList(src: PdfPhotoSource): PdfPhoto[] {
   if (src.profileImageUrl) list.push({ url: src.profileImageUrl, label: 'Profil D' })
   return list
 }
+
+export interface FitBox {
+  width: number
+  height: number
+}
+
+/**
+ * Ajuste un rectangle (carte des mesures) dans une zone disponible SANS le déformer.
+ *
+ * Le ratio est toujours conservé : la largeur et la hauteur sont réduites ensemble.
+ * (Avant, la hauteur était rognée seule, ce qui écrasait la carte dans le PDF.)
+ */
+export function fitMeasureBox({
+  aspect,
+  maxWidth,
+  maxHeight,
+}: {
+  aspect: number
+  maxWidth: number
+  maxHeight: number
+}): FitBox {
+  if (!Number.isFinite(aspect) || aspect <= 0 || maxWidth <= 0 || maxHeight <= 0) {
+    return { width: 0, height: 0 }
+  }
+  let width = maxWidth
+  let height = width / aspect
+  if (height > maxHeight) {
+    height = maxHeight
+    width = height * aspect
+  }
+  return { width, height }
+}

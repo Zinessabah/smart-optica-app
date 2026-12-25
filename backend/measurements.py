@@ -8,8 +8,8 @@ import shutil
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query, Form
-from image_quality import validate_image_bytes
-from pydantic import BaseModel
+from image_quality import MAX_IMAGE_BYTES, validate_image_payload
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import String, Text, DateTime, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,8 +69,7 @@ class MeasurementSummary(BaseModel):
     face_image_url: str | None = None
     profile_image_url: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MeasurementDetail(MeasurementSummary):
@@ -121,24 +120,29 @@ def _detail(m: Measurement) -> MeasurementDetail:
 
 
 # ── Helpers disque ─────────────────────────────────────────────
+_EXT_BY_FORMAT = {"jpeg": ".jpg", "png": ".png", "webp": ".webp"}
+
+
 def _save_upload(user_id: str, measurement_id: str, file: UploadFile, kind: str) -> str:
-    """Sauvegarde un fichier uploadé, retourne le chemin relatif."""
-    ext = os.path.splitext(file.filename or "")[1] or ".png"
-    if ext.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
-        ext = ".png"
-    user_dir = os.path.join(UPLOAD_ROOT, str(user_id))
-    os.makedirs(user_dir, exist_ok=True)
-    fname = f"{measurement_id}_{kind}{ext}"
-    dest = os.path.join(user_dir, fname)
-    # MÊME porte de qualité que les endpoints d'analyse. Sans elle, un envoi vide
-    # était écrit tel quel : origine des fichiers de 0 octet trouvés dans les
-    # uploads (2 sur 6 photos distinctes).
+    """Sauvegarde un fichier uploadé, retourne le chemin relatif.
+
+    L'extension vient du FORMAT DÉTECTÉ (signature réelle), jamais du nom client :
+    un PNG nommé « photo.jpg » est enregistré en `.png` et servi avec le bon type.
+    """
+    # MÊME porte de qualité que les endpoints d'analyse (octets, signature, pixels).
+    # Sans elle, un envoi vide était écrit tel quel : origine des fichiers de 0 octet
+    # trouvés dans les uploads (2 sur 6 photos distinctes).
     try:
         file.file.seek(0)
     except Exception:
         pass
-    data = file.file.read()
-    validate_image_bytes(data)
+    data = file.file.read(MAX_IMAGE_BYTES + 1)
+    fmt = validate_image_payload(data)
+    ext = _EXT_BY_FORMAT[fmt]
+    user_dir = os.path.join(UPLOAD_ROOT, str(user_id))
+    os.makedirs(user_dir, exist_ok=True)
+    fname = f"{measurement_id}_{kind}{ext}"
+    dest = os.path.join(user_dir, fname)
     with open(dest, "wb") as f:
         f.write(data)
     return os.path.relpath(dest, UPLOAD_ROOT)  # ex: {user_id}/{id}_face.png
@@ -181,18 +185,32 @@ async def create_measurement(
         results_json=json.dumps(results_obj, ensure_ascii=False),
     )
     db.add(m)
-    db.commit()
-    db.refresh(m)
-
-    # Sauvegarde des images (liées au user)
-    if face_image and face_image.filename:
-        m.face_image_path = _save_upload(user.id, m.id, face_image, "face")
-    if profile_image and profile_image.filename:
-        m.profile_image_path = _save_upload(user.id, m.id, profile_image, "profile")
-    if face_image or profile_image:
+    # Tout ou rien : images validées et écrites AVANT le commit. Si la seconde
+    # photo est refusée (400/413), la transaction est annulée et la première image
+    # déjà écrite est supprimée — plus de ligne DB sans photo ni fichier orphelin.
+    # `flush()` attribue l'id sans rendre la ligne visible.
+    saved_paths: list[str] = []
+    try:
+        db.flush()
+        if face_image and face_image.filename:
+            rel = _save_upload(user.id, m.id, face_image, "face")
+            saved_paths.append(rel)
+            m.face_image_path = rel
+        if profile_image and profile_image.filename:
+            rel = _save_upload(user.id, m.id, profile_image, "profile")
+            saved_paths.append(rel)
+            m.profile_image_path = rel
         db.commit()
-        db.refresh(m)
-
+    except Exception:
+        db.rollback()
+        for rel in saved_paths:
+            p = os.path.join(UPLOAD_ROOT, rel)
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        raise
+    db.refresh(m)
     return _detail(m)
 
 

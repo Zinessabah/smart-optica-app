@@ -57,3 +57,15 @@ export async function fetchMe() {
     return null
   }
 }
+
+/** Options publiques d'authentification (ex. inscription ouverte ou non). */
+export async function fetchAuthConfig() {
+  try {
+    const res = await fetchWithTimeout('/api/auth/config')
+    if (!res.ok) return { public_registration: true }
+    const data = await res.json().catch(() => ({}))
+    return { public_registration: data.public_registration !== false }
+  } catch {
+    return { public_registration: true }
+  }
+}

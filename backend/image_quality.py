@@ -30,7 +30,19 @@ On mesure le GRAND côté de l'image : indépendant de l'orientation, donc insen
 mais le grand côté est le même).
 """
 
+import io
+
 from fastapi import HTTPException
+
+# ── Plafonds de robustesse (toujours appliqués) ──────────────────────────────
+# Une photo de capteur courant pèse quelques Mo et fait 12 à 48 Mpx (4032×3024
+# pour l'iPad, 8000×6000 pour un 48 Mpx). Au-delà, ce n'est plus une photo :
+# c'est une bombe de décompression qui ferait allouer des centaines de Mo à
+# OpenCV avant même d'être jugée sur sa résolution. Le plafond en pixels est
+# vérifié sur l'EN-TÊTE (Pillow) avant tout décodage, puis après décodage en
+# filet de sécurité si l'en-tête n'a pas pu être lu.
+MAX_IMAGE_BYTES = 40 * 1024 * 1024
+MAX_IMAGE_PIXELS = 60_000_000
 
 # ── Seuils de résolution, en pixels sur le grand côté ────────────────────────
 MIN_LONG_SIDE_FACE = 2000      # photo faciale : calibrage sur les 3 mires à 50 mm
@@ -67,6 +79,66 @@ def validate_image_bytes(data: bytes) -> str:
     if fmt is None:
         raise HTTPException(
             400, "Type de fichier non autorisé (JPEG/PNG/WebP uniquement)")
+    return fmt
+
+
+def check_image_bytes(data: bytes, max_bytes: int | None = None) -> None:
+    """Lève une 413 si le fichier dépasse le plafond d'octets."""
+    if max_bytes is None:
+        max_bytes = MAX_IMAGE_BYTES
+    if len(data) > max_bytes:
+        raise HTTPException(
+            413, f"Image trop volumineuse : {len(data)} octets, maximum {max_bytes}.")
+
+
+def check_image_dimensions(width: int, height: int,
+                           max_pixels: int | None = None) -> None:
+    """Lève une 413 si l'image dépasse le plafond de pixels (bombe de décompression)."""
+    if not width or not height:
+        return
+    if max_pixels is None:
+        max_pixels = MAX_IMAGE_PIXELS
+    pixels = width * height
+    if pixels > max_pixels:
+        raise HTTPException(
+            413, f"Image trop grande : {width}×{height} ({pixels} pixels), "
+                 f"maximum {max_pixels} pixels.")
+
+
+def read_image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Lit (largeur, hauteur) depuis l'en-tête sans décoder les pixels.
+
+    Pillow lit l'en-tête en quelques microsecondes et refuse lui-même les images
+    au-delà de son propre seuil de bombe. Retourne None si l'en-tête est illisible
+    (le décodage tranchera) ; une bombe explicitement détectée lève 413.
+    """
+    try:
+        from PIL import Image
+    except ImportError:  # pragma: no cover — Pillow est dans requirements.txt
+        return None
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            return im.size
+    except Exception as exc:
+        bomb_error = getattr(Image, "DecompressionBombError", None)
+        if bomb_error is not None and isinstance(exc, bomb_error):
+            raise HTTPException(
+                413, "Image trop grande : dimensions au-delà du plafond de sécurité.")
+        return None
+
+
+def validate_image_payload(data: bytes) -> str:
+    """Porte complète d'une image reçue : taille, signature, dimensions.
+
+    Retourne le format détecté ('jpeg', 'png', 'webp'). Utilisée par les analyses
+    et la sauvegarde des mesures pour que les deux appliquent exactement les mêmes
+    plafonds.
+    """
+    check_image_bytes(data)
+    fmt = validate_image_bytes(data)
+    dims = read_image_dimensions(data)
+    if dims is not None:
+        check_image_dimensions(*dims)
     return fmt
 
 

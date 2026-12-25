@@ -17,7 +17,6 @@ cycler==0.12.1
 dnspython==2.8.0
 ecdsa==0.19.2
 email-validator==2.3.0
-evdev==1.9.3
 fastapi==0.139.2
 flatbuffers==25.12.19
 fonttools==4.63.0
@@ -34,9 +33,7 @@ matplotlib==3.11.1
 mediapipe==0.10.35
 numpy==2.5.1
 onnxruntime==1.28.0
-opencv-contrib-python==5.0.0.93
-opencv-python==5.0.0.93
-opencv-python-headless==5.0.0.93
+opencv-contrib-python==5.0.0.93   # requis par mediapipe (aruco inclus) ; ne pas empiler plusieurs variantes opencv
 packaging==26.2
 passlib==1.7.4
 pillow==12.3.0
@@ -51,16 +48,13 @@ pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
 pydantic-settings==2.15.0
-pygame==2.6.1
 Pygments==2.21.0
-pynput==1.8.2
 pyparsing==3.3.2
 pytest==9.1.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.3
 python-jose==3.5.0
 python-multipart==0.0.32
-python-xlib==0.33
 PyYAML==6.0.3
 qrcode==8.2
 rapidocr-onnxruntime==1.4.4

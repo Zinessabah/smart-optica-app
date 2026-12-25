@@ -70,8 +70,12 @@ def test_endpoint_expose_la_pose_dans_la_reponse(client, monkeypatch):
     img = np.zeros((2000, 2000, 3), np.uint8)
     ok, buf = cv2.imencode(".jpg", img)
     assert ok
+    from .conftest import login, register
+    register(client, "pose@test.ma", "Pose")
+    headers = {"Authorization": f"Bearer {login(client, 'pose@test.ma')}"}
     res = client.post(
         "/api/analyze-calibration",
+        headers=headers,
         files={"file": ("clip.jpg", buf.tobytes(), "image/jpeg")},
     )
     assert res.status_code == 200

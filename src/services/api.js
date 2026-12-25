@@ -4,6 +4,18 @@
  */
 
 import { fetchWithTimeout, LONG_TIMEOUT_MS, SHORT_TIMEOUT_MS } from '../core/http'
+import { getToken } from './auth'
+
+// Les routes d'analyse exigent un JWT côté backend. Sans en-tête, la requête
+// part en 401 : on joint le token de session à chaque appel authentifié.
+function authHeaders() {
+  try {
+    const token = getToken()
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  } catch {
+    return {} // environnement sans localStorage (tests unitaires node)
+  }
+}
 
 /**
  * Construit une erreur lisible à partir d'une réponse HTTP en échec.
@@ -27,6 +39,7 @@ export async function analyzeCalibration(imageBlob) {
 
   const res = await fetchWithTimeout('/api/analyze-calibration', {
     method: 'POST',
+    headers: authHeaders(),
     body: formData,
   }, LONG_TIMEOUT_MS)
 
@@ -35,9 +48,7 @@ export async function analyzeCalibration(imageBlob) {
     // l'appelant doit pouvoir distinguer « le serveur a échoué » (500) de
     // « la détection n'a rien trouvé » — deux situations opposées pour
     // l'opticien, qui doit recadrer dans un cas et patienter dans l'autre.
-    const err = new Error(`API calibration error: ${res.status}`)
-    err.status = res.status
-    throw err
+    throw await apiError(res, 'Analyse de la calibration')
   }
 
   return res.json()
@@ -49,6 +60,7 @@ export async function analyzeImage(imageBlob) {
 
   const res = await fetchWithTimeout('/api/analyze', {
     method: 'POST',
+    headers: authHeaders(),
     body: formData,
   }, LONG_TIMEOUT_MS)
 
@@ -68,6 +80,7 @@ export async function analyzeFaceShape(imageBlob) {
 
   const res = await fetchWithTimeout('/api/analyze-face', {
     method: 'POST',
+    headers: authHeaders(),
     body: formData,
   }, LONG_TIMEOUT_MS)
 
@@ -82,14 +95,11 @@ export async function analyzeFaceShape(imageBlob) {
  * Aucune photo ni identité patient.
  */
 export async function sendMorphologyFeedback(payload) {
-  const token = typeof window !== 'undefined'
-    ? window.localStorage.getItem('so_token')
-    : null
   const res = await fetchWithTimeout('/api/morphology-feedback', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...authHeaders(),
     },
     body: JSON.stringify(payload),
   }, SHORT_TIMEOUT_MS)
@@ -116,11 +126,12 @@ export async function analyzeProfile(imageBlob) {
 
   const res = await fetchWithTimeout('/api/analyze-profile', {
     method: 'POST',
+    headers: authHeaders(),
     body: formData,
   }, LONG_TIMEOUT_MS)
 
   if (!res.ok) {
-    throw new Error(`API profile error: ${res.status}`)
+    throw await apiError(res, 'Analyse du profil')
   }
 
   return res.json()

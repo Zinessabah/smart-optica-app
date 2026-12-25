@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Ruler, Mail, Lock, User as UserIcon, Eye, EyeOff, LogIn, UserPlus } from 'lucide-react'
-import { login, register } from '../services/auth'
+import { login, register, fetchAuthConfig } from '../services/auth'
 
 /**
  * Écran de connexion / inscription — Smart Optica SaaS
@@ -14,6 +14,17 @@ export default function AuthScreen({ onAuthenticated }) {
   const [showPwd, setShowPwd] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [registrationOpen, setRegistrationOpen] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    fetchAuthConfig().then((cfg) => {
+      if (!alive) return
+      setRegistrationOpen(cfg.public_registration !== false)
+      if (cfg.public_registration === false) setMode('login')
+    })
+    return () => { alive = false }
+  }, [])
 
   const inputStyle = {
     background: 'var(--color-card)',
@@ -75,13 +86,15 @@ export default function AuthScreen({ onAuthenticated }) {
               : { color: 'var(--color-text-muted)' }}>
             <LogIn size={13} /> Connexion
           </button>
-          <button type="button" onClick={() => { setMode('register'); setError(null) }}
-            className="flex-1 py-2 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
-            style={mode === 'register'
-              ? { background: 'var(--color-gold-bg)', color: 'var(--color-gold)' }
-              : { color: 'var(--color-text-muted)' }}>
-            <UserPlus size={13} /> Inscription
-          </button>
+          {registrationOpen && (
+            <button type="button" onClick={() => { setMode('register'); setError(null) }}
+              className="flex-1 py-2 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+              style={mode === 'register'
+                ? { background: 'var(--color-gold-bg)', color: 'var(--color-gold)' }
+                : { color: 'var(--color-text-muted)' }}>
+              <UserPlus size={13} /> Inscription
+            </button>
+          )}
         </div>
 
         {mode === 'register' && (

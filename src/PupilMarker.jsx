@@ -4,7 +4,7 @@ import BoxingRect from './BoxingRect'
 import PrecisionLoupe from './components/PrecisionLoupe'
 import MeasureRuler from './components/MeasureRuler'
 import { detectFace } from './core/faceDetection'
-import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, mirrorBox, resolveLensDiameter, DEFAULT_LENS_DIAMETER_MM, isFrontMeasurementReady, resolveConfidence } from './core/optics'
+import { calculateMonocularPD, calculatePont, calculateBoxingDimensions, getDefaultBoxSize as coreDefaultBoxSize, defaultBoxFor, mirrorBox, resolveLensDiameter, resolveOrderDiameter, estimateMinBlankDiameter, isFrontMeasurementReady, isBoxingPlacementValid, resolveConfidence } from './core/optics'
 import { projectPupilPoints } from './core/poseProjection'
 // Contrôles objectifs (netteté relative, inclinaison, alignement) — à ne pas
 // confondre avec core/photoQuality.ts qui note la PRISE DE VUE (flou/exposition).
@@ -264,14 +264,15 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     }
   }, [toImageCoords, imageSize])
 
-  const startLensDrag = (e, eye, box, scale, side, setRadius, setCenter) => {
+  const startLensDrag = (e, center, box, scale, side, setRadius, setCenter) => {
     e.stopPropagation()
     e.preventDefault()
-    // Geler le centre du cercle à la position de la pupille au moment du drag :
+    // Geler le centre du cercle au centre AFFICHÉ (déjà gelé ou pupille) :
     // le Ø verre choisi est une DÉCISION indépendante du déplacement ultérieur des marqueurs.
-    if (setCenter) setCenter({ x: eye.x, y: eye.y })
+    const frozen = center || { x: 0, y: 0 }
+    if (setCenter) setCenter({ x: frozen.x, y: frozen.y })
     // On drag le RAYON depuis ce centre gelé (pas la pupille live, qui a pu bouger)
-    dragLensRef.current = { cx: eye.x, cy: eye.y, box, scale, side, setRadius }
+    dragLensRef.current = { cx: frozen.x, cy: frozen.y, box, scale, side, setRadius }
   }
 
   // --- Routine isolée : cercles Ø verre à commander + poignées ---
@@ -281,14 +282,25 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
   const renderLensCircles = () => {
     if (!imageSize) return null
     const scale = calibration?.scalePxToMm
-    const getRPx = (radiusState) => radiusState != null ? radiusState
-      : (scale ? (DEFAULT_LENS_DIAMETER_MM / 2) / scale : Math.round(imageSize.width * 0.09))
-    const getCenter = (eye, centerState) => centerState || eye
+    const homography = calibration?.clipHomography || null
+    const fallbackRPx = Math.round(imageSize.width * 0.09)
 
     const circles = [
       { eye: leftEye, side: 'OG', radiusState: lensRadiusOG, centerState: lensCenterOG },
       { eye: rightEye, side: 'OD', radiusState: lensRadiusOD, centerState: lensCenterOD },
-    ].filter(c => c.eye)
+    ].filter(c => c.eye).map(({ eye, side, radiusState, centerState }) => {
+      const center = centerState || eye
+      const lens = resolveLensDiameter(eye, scale, radiusState, { homography, center })
+      return {
+        side,
+        radiusState,
+        center,
+        cx: center.x,
+        cy: center.y,
+        rPx: lens?.chosenRadiusPx ?? fallbackRPx,
+        diaMm: lens?.diameterMm ?? null,
+      }
+    })
 
     if (!circles.length) return null
 
@@ -298,11 +310,7 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
         <svg className="absolute inset-0 w-full h-full pointer-events-none"
           style={{ zIndex: 14 }}
           viewBox={`0 0 ${imageSize.width} ${imageSize.height}`} preserveAspectRatio="none">
-          {circles.map(({ eye, side, radiusState, centerState }) => {
-            const { x: cx, y: cy } = getCenter(eye, centerState)
-            const rPx = getRPx(radiusState)
-            const radiusMm = scale ? Math.round(rPx * scale * 10) / 10 : null
-            const diaMm = radiusMm != null ? Math.round(2 * radiusMm * 10) / 10 : null
+          {circles.map(({ side, cx, cy, rPx, diaMm }) => {
             return (
               <g key={side}>
                 <circle cx={cx} cy={cy} r={rPx}
@@ -320,13 +328,9 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
           })}
         </svg>
         {/* Poignées dragables — divs HTML positionnées en % (reçoivent les events) */}
-        {circles.map(({ eye, side }) => {
-          const radiusState = side === 'OG' ? lensRadiusOG : lensRadiusOD
+        {circles.map(({ side, cx, cy, rPx, center }) => {
           const setRadius = side === 'OG' ? setLensRadiusOG : setLensRadiusOD
           const setCenter = side === 'OG' ? setLensCenterOG : setLensCenterOD
-          const centerState = side === 'OG' ? lensCenterOG : lensCenterOD
-          const { x: cx, y: cy } = getCenter(eye, centerState)
-          const rPx = getRPx(radiusState)
           const hxPct = (cx / imageSize.width) * 100
           const hyPct = ((cy + rPx) / imageSize.height) * 100
           return (
@@ -338,8 +342,8 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
               zIndex: 16, touchAction: 'none', cursor: 'grab',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             }} data-lenshandle={side}
-              onPointerDown={(e) => startLensDrag(e, eye, null, scale, side, setRadius, setCenter)}
-              onTouchStart={(e) => startLensDrag(e, eye, null, scale, side, setRadius, setCenter)}>
+              onPointerDown={(e) => startLensDrag(e, center, null, scale, side, setRadius, setCenter)}
+              onTouchStart={(e) => startLensDrag(e, center, null, scale, side, setRadius, setCenter)}>
               <span style={{
                 fontSize: 8, fontWeight: 800, color: '#111',
                 fontFamily: 'monospace', lineHeight: 1, pointerEvents: 'none',
@@ -431,14 +435,22 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
     // Diamètre du verre à commander — 100% MANUEL, centré sur la PUPILLE (centre optique).
     // Ne dépend PAS du rectangle boxing : le Ø est une décision de l'opticien, centrée sur la
     // pupille. Défaut = Ø standard 60mm, ajusté au drag du cercle.
-    const lensOG = (leftEye && scale) ? resolveLensDiameter(leftEye, scale, lensRadiusOG) : null
-    const lensOD = (rightEye && scale) ? resolveLensDiameter(rightEye, scale, lensRadiusOD) : null
+    const lensOG = (leftEye && scale)
+      ? resolveLensDiameter(leftEye, scale, lensRadiusOG, { homography, center: lensCenterOG || leftEye })
+      : null
+    const lensOD = (rightEye && scale)
+      ? resolveLensDiameter(rightEye, scale, lensRadiusOD, { homography, center: lensCenterOD || rightEye })
+      : null
     const lensDiameterOG = lensOG?.diameterMm ?? null
     const lensDiameterOD = lensOD?.diameterMm ?? null
-    // Ø retenu = max des deux yeux (ébauche par paire) ; défaut = 60mm standard
-    const diameterCommander = (lensOG && lensOD)
-      ? Math.max(lensOG.diameterMm, lensOD.diameterMm)
-      : (lensOG?.diameterMm ?? lensOD?.diameterMm ?? null)
+    // Ø retenu : max des yeux RÉELLEMENT réglés (le défaut 60 mm d'un œil
+    // non touché ne doit pas masquer un réglage inférieur) ; sinon défaut standard.
+    const diameterCommander = resolveOrderDiameter({
+      lensOG, lensOD, radiusOG: lensRadiusOG, radiusOD: lensRadiusOD,
+    })
+    const diameterMinTheorique = estimateMinBlankDiameter({
+      largeurOG, largeurOD, hauteurCalibre, pont: pontMm, pd: pdBinoc,
+    })
 
     return {
       pd: pdBinoc ?? null,
@@ -458,13 +470,15 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
           ? 'calibration_monture_reference'
           : 'calibration_manuelle',
       // Diamètre verre à commander — saisie manuelle seule (Ø retenu, pas de min théorique auto)
-      lensDiameterOG, lensDiameterOD, diameterCommander,
+      lensDiameterOG, lensDiameterOD, diameterCommander, diameterMinTheorique,
     }
   })()
 
   const measurementReady = isFrontMeasurementReady({
     calibration, leftEye, rightEye, bridge, boxOG, boxOD, imageMirrored,
   })
+  const boxingPlacementValid = !(boxOG && boxOD && leftEye && rightEye)
+    || isBoxingPlacementValid({ leftEye, rightEye, boxOG, boxOD })
 
   const confirm = async () => {
     if (!result) return
@@ -826,11 +840,12 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
       }
     }
     const def = getDefaultBoxSize()
-    const r = { x: b.x + (which === 'boxOG' ? -def.width / 2 : def.width / 2), y: b.y,
-                width: def.width, height: def.height }
+    const eye = which === 'boxOG' ? leftEye : rightEye
+    const r = defaultBoxFor(which, { eye, bridge: b, ...def })
+    if (!r) return
     if (which === 'boxOG') setBoxOG(r)
     else setBoxOD(r)
-  }, [boxOG, boxOD, getDefaultBoxSize])
+  }, [boxOG, boxOD, getDefaultBoxSize, leftEye, rightEye])
 
   const hasAnyMarker = leftEye || rightEye || bridge || boxOG || boxOD
 
@@ -1227,6 +1242,12 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
                         <span style={{ color: '#888', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Ø retenu (régler au drag)</span>
                         <span style={{ color: '#06b6d4', fontSize: '14px', fontWeight: '600' }}>{result?.diameterCommander != null ? `${result.diameterCommander} mm` : '—'}</span>
                       </div>
+                      {result?.diameterMinTheorique != null && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', marginTop: '4px' }}>
+                          <span style={{ color: '#888', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Ø min théorique</span>
+                          <span style={{ color: '#06b6d4', fontSize: '12px', fontWeight: '600' }}>{result.diameterMinTheorique} mm</span>
+                        </div>
+                      )}
                     </>)}
                   </div>
                 )
@@ -1332,6 +1353,9 @@ export default function PupilMarker({ imageUrl, calibration, onConfirm, onBack, 
             {!calibration?.scalePxToMm ? '⚠️ Calibration physique requise pour valider des mesures en millimètres. ' : ''}
             {calibration?.scalePxToMm && !bridge ? '💡 Placez le Centre du Nez pour la DP monoculaire. ' : ''}
             {calibration?.scalePxToMm && (!boxOG || !boxOD) ? '💡 Placez les deux rectangles boxing. ' : ''}
+            {calibration?.scalePxToMm && boxOG && boxOD && !boxingPlacementValid
+              ? '⚠️ Pupille hors du rectangle boxing (H. Montage > H. Calibre) — replacez la boîte autour du verre. '
+              : ''}
             {calibration?.scalePxToMm && boxOG && boxOD && result?.pont == null ? '⚠️ Les calibres se croisent : corrigez leur position.' : ''}
           </p>
         </div>

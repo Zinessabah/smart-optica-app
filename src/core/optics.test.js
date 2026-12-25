@@ -7,7 +7,16 @@ import {
   getDefaultBoxSize,
   mirrorBox,
   computeAllMeasurements,
-  resolveConfidence
+  resolveConfidence,
+  clipPlaneLocalScale,
+  resolveLensDiameter,
+  resolveOrderDiameter,
+  estimateMinBlankDiameter,
+  defaultBoxFor,
+  isEyeInsideBox,
+  isBoxingPlacementValid,
+  isFrontMeasurementReady,
+  DEFAULT_LENS_DIAMETER_MM,
 } from './optics'
 import { validateMeasurements } from './validation'
 
@@ -621,5 +630,127 @@ describe('DP — reconstruction dans le plan des pupilles par la pose', () => {
       imageMirrored: false,
     })
     expect(result.pd).toBeCloseTo(Math.abs(rightEye.x - leftEye.x) * 0.2, 1)
+  })
+})
+
+
+describe('Ø verre à commander — échelle locale du plan du clip', () => {
+  it('sans homographie : 60 mm par défaut, rayon choisi converti par l’échelle scalaire', () => {
+    const eye = { x: 500, y: 400 }
+    const def = resolveLensDiameter(eye, 0.2, null)
+    expect(def.diameterMm).toBe(DEFAULT_LENS_DIAMETER_MM)
+    expect(def.chosenRadiusPx).toBeCloseTo(150)
+    expect(resolveLensDiameter(eye, 0.2, 200).diameterMm).toBe(80)
+  })
+
+  it('avec homographie : utilise l’échelle locale au point du verre', () => {
+    // H plan (mm) → image (px), avec perspective : u = 5X / (1 + 0,002 X).
+    const H = [5, 0, 0, 0, 5, 0, 0.002, 0, 1]
+    const eye = { x: 1000, y: 500 }
+    const locale = clipPlaneLocalScale(H, eye, 0.2)
+    expect(locale).toBeGreaterThan(0.3) // ≠ échelle scalaire 0,2
+
+    const lens = resolveLensDiameter(eye, 0.2, 200, { homography: H })
+    expect(lens.mmPerPx).toBeCloseTo(locale, 10)
+    const attendu = Math.round(2 * (Math.round(200 * locale * 10) / 10) * 10) / 10
+    expect(lens.diameterMm).toBeCloseTo(attendu, 5)
+
+    // Le défaut reste exactement 60 mm, même corrigé par l'homographie.
+    expect(resolveLensDiameter(eye, 0.2, null, { homography: H }).diameterMm)
+      .toBe(DEFAULT_LENS_DIAMETER_MM)
+  })
+
+  it('retombe sur l’échelle scalaire si homographie invalide', () => {
+    expect(clipPlaneLocalScale(null, { x: 1, y: 1 }, 0.25)).toBe(0.25)
+    expect(clipPlaneLocalScale([1, 2, 3], { x: 1, y: 1 }, 0.25)).toBe(0.25)
+  })
+})
+
+describe('Ø à commander pour la paire — max des yeux réellement réglés', () => {
+  const og60 = { diameterMm: 60 }
+  const od60 = { diameterMm: 60 }
+
+  it('un seul œil réglé sous 60 mm ne reste pas bloqué à 60 mm', () => {
+    expect(resolveOrderDiameter({
+      lensOG: { diameterMm: 55 }, lensOD: od60, radiusOG: 220, radiusOD: null,
+    })).toBe(55)
+  })
+
+  it('deux yeux réglés : prend le plus grand', () => {
+    expect(resolveOrderDiameter({
+      lensOG: { diameterMm: 55 }, lensOD: { diameterMm: 57.5 }, radiusOG: 220, radiusOD: 230,
+    })).toBe(57.5)
+  })
+
+  it('aucun œil réglé : retourne le défaut standard', () => {
+    expect(resolveOrderDiameter({ lensOG: og60, lensOD: od60, radiusOG: null, radiusOD: null })).toBe(60)
+  })
+})
+
+
+describe('defaultBoxFor — centrage de la boîte par défaut', () => {
+  it('centre la boîte sur la pupille quand elle existe', () => {
+    const r = defaultBoxFor('boxOG', { eye: { x: 120, y: 150 }, bridge: { x: 200, y: 300 }, width: 180, height: 140 })
+    expect(r).toEqual({ x: 120, y: 150, width: 180, height: 140 })
+  })
+
+  it('retombe autour du nez sans pupille', () => {
+    const r = defaultBoxFor('boxOD', { eye: null, bridge: { x: 200, y: 300 }, width: 180, height: 140 })
+    expect(r).toEqual({ x: 290, y: 300, width: 180, height: 140 })
+  })
+
+  it('retourne null sans aucun repère', () => {
+    expect(defaultBoxFor('boxOG', { width: 10, height: 10 })).toBeNull()
+  })
+})
+
+
+describe('placement boxing — la pupille doit être dans le rectangle', () => {
+  const box = { x: 300, y: 300, width: 200, height: 160 }
+
+  it('accepte une pupille à l’intérieur et refuse une pupille hors cadre', () => {
+    expect(isEyeInsideBox({ x: 300, y: 260 }, box)).toBe(true)
+    expect(isEyeInsideBox({ x: 300, y: 100 }, box)).toBe(false)
+    expect(isBoxingPlacementValid({
+      leftEye: { x: 300, y: 260 }, rightEye: { x: 300, y: 100 },
+      boxOG: box, boxOD: box,
+    })).toBe(false)
+  })
+
+  it('empêche de valider une mesure dont la boîte exclut la pupille', () => {
+    const base = {
+      calibration: { scalePxToMm: 0.25 },
+      leftEye: { x: 200, y: 260 }, rightEye: { x: 400, y: 260 },
+      bridge: { x: 300, y: 300 },
+      boxOG: { x: 200, y: 260, width: 160, height: 140 },
+      boxOD: { x: 400, y: 260, width: 160, height: 140 },
+    }
+    expect(isFrontMeasurementReady(base)).toBe(true)
+    expect(isFrontMeasurementReady({
+      ...base, boxOG: { ...base.boxOG, y: 100 },
+    })).toBe(false)
+  })
+})
+
+
+describe('estimateMinBlankDiameter — repère indicatif', () => {
+  it('calcule diagonale boxing + décentrement horizontal', () => {
+    // Monture 53 × 40,3, pont 17,2, DP 59,8 → ED 66,58 + 10,4 ≈ 77,0 mm
+    expect(estimateMinBlankDiameter({
+      largeurOG: 53, largeurOD: 53, hauteurCalibre: 40.3, pont: 17.2, pd: 59.8,
+    })).toBeCloseTo(77.0, 1)
+  })
+
+  it('moyenne les largeurs asymétriques', () => {
+    expect(estimateMinBlankDiameter({
+      largeurOG: 52, largeurOD: 54, hauteurCalibre: 40, pont: 18, pd: 62,
+    })).toBe(estimateMinBlankDiameter({
+      largeurOG: 53, largeurOD: 53, hauteurCalibre: 40, pont: 18, pd: 62,
+    }))
+  })
+
+  it('retourne null si une donnée manque', () => {
+    expect(estimateMinBlankDiameter({ largeurOG: 53, hauteurCalibre: 40, pont: null, pd: 60 })).toBeNull()
+    expect(estimateMinBlankDiameter({ largeurOG: 53, hauteurCalibre: 0, pont: 17, pd: 60 })).toBeNull()
   })
 })

@@ -63,6 +63,15 @@ Le script est **idempotent** : le relancer ne casse rien et ne réécrit aucun s
 ./uninstall.sh --purge      # supprime en plus base, photos, secrets, venv et node_modules
 ```
 
+## Comptes et inscription
+
+En production (`APP_ENV=production` dans `backend/.env`), l'inscription publique
+(`POST /api/auth/register`) est **désactivée par défaut** et l'onglet « Inscription »
+est masqué : les comptes sont créés par un administrateur dans l'interface d'admin
+(`/api/admin/users`). Pour la réouvrir explicitement (recette, cas particulier),
+ajouter `ALLOW_PUBLIC_REGISTER=1` dans `backend/.env` puis redémarrer le backend.
+En développement/test, elle reste ouverte.
+
 ## Démarrage normal — services systemd
 
 L'application tourne en trois **services utilisateur**, activés au démarrage de la machine :
@@ -78,6 +87,19 @@ systemctl --user status smart-optica-backend smart-optica-frontend smart-optica-
 systemctl --user restart smart-optica-frontend       # après un build
 journalctl --user -u smart-optica-backend -n 50      # journal du service
 ```
+
+### Lancer ou redémarrer en une commande
+
+```bash
+./start.sh              # construit dist/ puis (re)démarre backend + front + admin
+./start.sh --no-build   # redémarre sans reconstruire le front
+./start.sh --stop       # arrête les trois services
+./start.sh --status     # état des services + test des URLs
+```
+
+Le script active les trois services systemd utilisateur, libère au passage les
+ports 8000/5173/5174 si un serveur `npm run dev` ou `uvicorn` y tourne encore
+depuis ce dépôt, puis vérifie que chaque URL répond.
 
 > ⚠️ **Le front sert `dist/`, pas `src/`.** Après une modification du code, il faut
 > **reconstruire puis redémarrer** :
@@ -119,8 +141,8 @@ démarrage (ou placé dans `backend/models/`).
 ### 3. Tests & lint
 
 ```bash
-npm test           # vitest — 151 tests unitaires (17 fichiers)
-npm run test:integration   # 120 tests d'intégration (12 fichiers)
+npm test           # vitest — 276 tests unitaires (26 fichiers)
+npm run test:integration   # 151 tests d'intégration (15 fichiers)
 npm run lint       # oxlint
 npm run build      # bundle de production
 ```

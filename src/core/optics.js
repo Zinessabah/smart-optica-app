@@ -318,6 +318,27 @@ export function getDefaultBoxSize(scale) {
 }
 
 /**
+ * Rectangle boxing par défaut.
+ *
+ * Quand la pupille correspondante est connue, la boîte est centrée dessus
+ * (comme une monture portée : l'œil est proche du centre du verre). Avant,
+ * elle était centrée sur le repère du NEZ (plus bas et plus nasal) : la boîte
+ * restait décalée vers le bas, ce qui gonflait la hauteur de montage et le
+ * diamètre d'ébauche nécessaire.
+ * Repli sur l'ancien centrage autour du nez si la pupille manque.
+ */
+export function defaultBoxFor(which, { eye = null, bridge = null, width, height }) {
+  if (!bridge && !eye) return null
+  if (eye) return { x: eye.x, y: eye.y, width, height }
+  return {
+    x: bridge.x + (which === 'boxOG' ? -width / 2 : width / 2),
+    y: bridge.y,
+    width,
+    height,
+  }
+}
+
+/**
  * Calcule la position miroir d'un rectangle par rapport au Centre Nez
  * @param {Object} bridge - {x, y} centre nez (peut être null)
  * @param {Object} sourceBox - {x, y, width, height} rectangle source
@@ -339,6 +360,27 @@ export function mirrorBox(bridge, sourceBox) {
   }
 }
 
+/** Vrai si la pupille est à l'intérieur du rectangle boxing (coordonnées image). */
+export function isEyeInsideBox(eye, box) {
+  if (!eye || !box || !(box.width > 0) || !(box.height > 0)) return false
+  const eps = 0.5
+  return eye.x >= box.x - box.width / 2 - eps
+    && eye.x <= box.x + box.width / 2 + eps
+    && eye.y >= box.y - box.height / 2 - eps
+    && eye.y <= box.y + box.height / 2 + eps
+}
+
+/**
+ * Les DEUX pupilles doivent être dans leur rectangle boxing.
+ *
+ * Sinon la hauteur de montage peut dépasser la hauteur du calibre (pupille
+ * hors du verre) et le Ø d'ébauche devient absurde : la boîte est mal placée
+ * (trop basse ou trop petite), il faut la corriger avant de valider.
+ */
+export function isBoxingPlacementValid({ leftEye, rightEye, boxOG, boxOD }) {
+  return isEyeInsideBox(leftEye, boxOG) && isEyeInsideBox(rightEye, boxOD)
+}
+
 /**
  * Vrai si l'écran facial possède tout le nécessaire pour valider une mesure.
  * @param {Object} state - { calibration, leftEye, rightEye, bridge, boxOG, boxOD }
@@ -347,6 +389,7 @@ export function isFrontMeasurementReady({ calibration, leftEye, rightEye, bridge
   const scale = calibration?.scalePxToMm
   if (!scale || !leftEye || !rightEye || !bridge || !boxOG || !boxOD) return false
   if (boxOG.width <= 0 || boxOG.height <= 0 || boxOD.width <= 0 || boxOD.height <= 0) return false
+  if (!isBoxingPlacementValid({ leftEye, rightEye, boxOG, boxOD })) return false
   const monocular = calculateMonocularPD(leftEye, rightEye, bridge, scale, { mirrored: imageMirrored })
   return monocular.pdOD != null && monocular.pdOG != null
     && calculatePont(boxOG, boxOD, scale, { homography: calibration?.clipHomography }) != null
@@ -453,13 +496,78 @@ export function computeAllMeasurements(state) {
 export const DEFAULT_LENS_DIAMETER_MM = 60
 
 /**
+ * Échelle locale (mm/px) dans le PLAN DU CLIP au voisinage d'un point image.
+ *
+ * L'échelle scalaire `scalePxToMm` est une moyenne valable au centre du clip.
+ * Comme pour le pont et le boxing, l'homographie du plan du clip (5 mires)
+ * donne l'échelle LOCALE réelle à l'endroit du verre : elle tient compte de
+ * la perspective (clip incliné / visage tourné) qui gonfle légèrement le Ø
+ * mesuré sur l'image si on garde l'échelle globale.
+ * Retombe sur `fallbackScale` sans homographie exploitable.
+ */
+export function clipPlaneLocalScale(homography, point, fallbackScale) {
+  if (!homography || !point) return fallbackScale
+  const centre = imageToClipPlane(homography, point)
+  const dx = imageToClipPlane(homography, { x: point.x + 1, y: point.y })
+  const dy = imageToClipPlane(homography, { x: point.x, y: point.y + 1 })
+  if (!centre || !dx || !dy) return fallbackScale
+  const sx = Math.hypot(dx.x - centre.x, dx.y - centre.y)
+  const sy = Math.hypot(dy.x - centre.x, dy.y - centre.y)
+  if (![sx, sy].every((v) => Number.isFinite(v) && v > 0)) return fallbackScale
+  // Moyenne géométrique : un cercle tracé sur l'image est isotrope ; sous
+  // perspective les deux directions locales diffèrent très légèrement.
+  return Math.sqrt(sx * sy)
+}
+
+/**
  * Résout le Ø (mm) choisi par l'opticien (drag du cercle), centré sur la pupille.
  * Aucune dépendance au boxing ; seul le rayon par rapport à la PUPILLE compte.
+ * Avec `homography`, le rayon est converti par l'échelle locale du plan du clip
+ * (au centre du cercle si fourni, sinon à la pupille).
  */
-export function resolveLensDiameter(eye, scale, chosenRadiusPx) {
+export function resolveLensDiameter(eye, scale, chosenRadiusPx, { homography = null, center = null } = {}) {
   if (!eye || !scale) return null
-  const rPx = chosenRadiusPx != null ? chosenRadiusPx : (DEFAULT_LENS_DIAMETER_MM / 2) / scale
-  const radiusMm = Math.round(rPx * scale * 10) / 10
+  const mmPerPx = clipPlaneLocalScale(homography, center || eye, scale)
+  const rDefaultPx = (DEFAULT_LENS_DIAMETER_MM / 2) / mmPerPx
+  const rPx = chosenRadiusPx != null ? chosenRadiusPx : rDefaultPx
+  const radiusMm = Math.round(rPx * mmPerPx * 10) / 10
   const diameterMm = Math.round(2 * radiusMm * 10) / 10
-  return { rDefaultPx: (DEFAULT_LENS_DIAMETER_MM / 2) / scale, chosenRadiusPx: rPx, diameterMm }
+  return { rDefaultPx, chosenRadiusPx: rPx, diameterMm, mmPerPx }
+}
+
+/**
+ * Ø à commander pour la paire de verres.
+ *
+ * Un œil NON réglé garde le Ø par défaut (60 mm) à l'affichage, mais ce défaut
+ * n'est PAS une mesure : s'il participait au max, régler l'autre œil sous 60 mm
+ * (55 mm par exemple) afficherait quand même 60 mm — valeur exagérée. On ne
+ * retient donc que les yeux effectivement réglés ; à défaut, le défaut standard.
+ */
+export function resolveOrderDiameter({ lensOG, lensOD, radiusOG, radiusOD }) {
+  const chosen = []
+  if (lensOG && radiusOG != null) chosen.push(lensOG.diameterMm)
+  if (lensOD && radiusOD != null) chosen.push(lensOD.diameterMm)
+  if (chosen.length) return Math.max(...chosen)
+  return lensOG?.diameterMm ?? lensOD?.diameterMm ?? null
+}
+
+
+/**
+ * Ø minimum théorique d'ébauche (indicatif) à partir du boxing et du centrage.
+ *
+ * Formule classique du laboratoire : diagonale du boxing (ED) + décentrement
+ * horizontal total. Le décentrement horizontal total vaut
+ *   |(pont + largeur moyenne) − DP binoculaire|
+ * (écart entre la DP monture et la DP patient).
+ * Ne remplace pas le tracé du verre : un cadre très arrondi demande moins,
+ * un cadre très carré un peu plus. Sert de repère de comparaison au Ø retenu.
+ */
+export function estimateMinBlankDiameter({ largeurOG, largeurOD, hauteurCalibre, pont, pd }) {
+  const widths = [largeurOG, largeurOD].filter((v) => Number.isFinite(v) && v > 0)
+  if (!widths.length || !(Number.isFinite(hauteurCalibre) && hauteurCalibre > 0)) return null
+  if (!Number.isFinite(pont) || !Number.isFinite(pd)) return null
+  const largeurMoyenne = widths.reduce((a, b) => a + b, 0) / widths.length
+  const ed = Math.hypot(largeurMoyenne, hauteurCalibre)
+  const decentrement = Math.abs(pont + largeurMoyenne - pd)
+  return Math.round((ed + decentrement) * 10) / 10
 }

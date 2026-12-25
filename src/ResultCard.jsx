@@ -1,8 +1,9 @@
 import { RotateCcw, FileText, CheckCircle2, AlertTriangle, AlertCircle, UserRound, Ruler, Save, Check } from 'lucide-react'
 import { useState } from 'react'
 import { saveMeasurement } from './services/measurements'
-import { selectPdfPhoto, buildPdfPhotoList } from './core/pdfPhotos'
+import { selectPdfPhoto, buildPdfPhotoList, fitMeasureBox } from './core/pdfPhotos'
 import { getFrameAdvice } from './core/frameAdvice'
+import { validateMeasurements } from './core/validation'
 import { MORPHO_CONFIDENCE } from './core/morphology'
 import RealityAugmented from './components/RealityAugmented'
 
@@ -10,32 +11,8 @@ const cardStyle = { background: 'var(--color-card)', border: '1px solid var(--co
 
 export default function ResultCard({ measurements, imageUrl, profileImageUrl, faceMorphology = null, onRetake }) {
   const inputStyle = { background: 'var(--color-bg)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }
-  // --- Validation des mesures ---
-  const validation = (() => {
-    const issues = []
-    const pd = measurements.pd
-    const pont = measurements.pont
-
-    // DP binoculaire : normale entre 50mm et 75mm (adulte)
-    if (pd != null) {
-      if (pd < 50) issues.push('DP binoculaire anormalement basse (< 50mm)')
-      else if (pd > 75) issues.push('DP binoculaire anormalement haute (> 75mm)')
-    }
-
-    // ⚠️ Pas de contrôle « somme des monoculaires = binoculaire » : les deux
-    // sont calculées sur le même axe, donc l'égalité est vraie par construction.
-
-    // Pont : valeurs réalistes (10-30mm)
-    if (pont != null && (pont < 5 || pont > 40)) {
-      issues.push('Écart inter-verres (pont) hors norme')
-    }
-
-    return {
-      valid: issues.length === 0,
-      issues,
-      level: issues.length === 0 ? 'ok' : 'error',
-    }
-  })()
+  // --- Validation des mesures (source unique : core/validation.js) ---
+  const validation = validateMeasurements(measurements)
   const getConfianceColor = (level) => {
     switch (level) {
       case 'haute': return '#15803d'
@@ -96,29 +73,27 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
       const measureImgData = measureCanvas.toDataURL('image/png')
       const measureAspect = measureCanvas.width / measureCanvas.height
 
-      // Calculer l'espace disponible
-      let measureW = pageW - margin * 2
-      let measureH = measureW / measureAspect
-
-      // Helper : charger et orienter une image pour le PDF
+      // Helper : charger une photo pour le PDF.
+      // Le navigateur applique déjà l'orientation EXIF au décodage : on ne fait
+      // PAS pivoter les images paysage (une photo paysage droite était tournée à tort).
+      // Un échec de chargement rejette explicitement au lieu de suspendre la promesse.
       const loadPhoto = async (url) => {
         const img = new Image()
         img.src = url
-        await new Promise(r => { img.onload = r })
-        const orientCanvas = document.createElement('canvas')
-        const ctx = orientCanvas.getContext('2d')
-        if (img.width > img.height) {
-          orientCanvas.width = img.height
-          orientCanvas.height = img.width
-          ctx.translate(orientCanvas.width / 2, orientCanvas.height / 2)
-          ctx.rotate(-Math.PI / 2)
-          ctx.drawImage(img, -img.width / 2, -img.height / 2)
-        } else {
-          orientCanvas.width = img.width
-          orientCanvas.height = img.height
-          ctx.drawImage(img, 0, 0)
+        await new Promise((resolve, reject) => {
+          img.onload = resolve
+          img.onerror = () => reject(new Error('Photo illisible pour le PDF'))
+        })
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth || img.width
+        canvas.height = img.naturalHeight || img.height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        return {
+          dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+          width: canvas.width,
+          height: canvas.height,
         }
-        return orientCanvas.toDataURL('image/jpeg', 0.9)
       }
 
       // Photos en haut — l'image annotée (marqueurs) est prioritaire pour la face
@@ -132,13 +107,11 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
         const photoMaxH = (pageH - margin * 2) * 0.25
         const photoMaxW = (pageW - margin * 2) / photoUrls.length - 4 // réparti sur la largeur
 
-        const orientedDataUrls = await Promise.all(photoUrls.map(p => loadPhoto(p.url)))
+        const photos = await Promise.all(photoUrls.map(p => loadPhoto(p.url)))
 
-        for (let i = 0; i < orientedDataUrls.length; i++) {
-          const imgObj = new Image()
-          imgObj.src = orientedDataUrls[i]
-          await new Promise(r => { imgObj.onload = r })
-          const aspect = imgObj.width / imgObj.height
+        for (let i = 0; i < photos.length; i++) {
+          const { dataUrl, width, height } = photos[i]
+          const aspect = width / height
           let pw = photoMaxW
           let ph = pw / aspect
           if (ph > photoMaxH) {
@@ -148,7 +121,7 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
           const px = margin + (photoUrls.length === 1
             ? (pageW - pw) / 2 - margin
             : i * ((pageW - margin * 2) / photoUrls.length) + ((pageW - margin * 2) / photoUrls.length - pw) / 2)
-          pdf.addImage(orientedDataUrls[i], 'JPEG', px, margin, pw, ph)
+          pdf.addImage(dataUrl, 'JPEG', px, margin, pw, ph)
 
           // Label sous la photo
           pdf.setFontSize(6)
@@ -156,21 +129,29 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
           pdf.text(photoUrls[i].label, px + pw / 2, margin + ph + 2, { align: 'center' })
         }
 
-        // Espace restant pour les mesures
+        // Espace restant pour les mesures — ajusté SANS déformer la carte.
         const photoSectionH = photoMaxH + 6
-        const remainingH = pageH - margin - photoSectionH - margin
-        measureH = Math.min(measureH, remainingH)
-        if (measureH < 50) measureH = 50
-
         const measureY = margin + photoSectionH + 2
-        pdf.addImage(measureImgData, 'PNG', (pageW - measureW) / 2, measureY, measureW, measureH)
+        const measureBox = fitMeasureBox({
+          aspect: measureAspect,
+          maxWidth: pageW - margin * 2,
+          maxHeight: Math.max(0, pageH - margin - measureY),
+        })
+        if (measureBox.width > 0 && measureBox.height > 0) {
+          pdf.addImage(measureImgData, 'PNG', (pageW - measureBox.width) / 2, measureY,
+            measureBox.width, measureBox.height)
+        }
       } else {
         // Sans photo, les mesures prennent toute la page
-        if (measureH > pageH - margin * 2) {
-          measureH = pageH - margin * 2
-          measureW = measureH * measureAspect
+        const measureBox = fitMeasureBox({
+          aspect: measureAspect,
+          maxWidth: pageW - margin * 2,
+          maxHeight: pageH - margin * 2,
+        })
+        if (measureBox.width > 0 && measureBox.height > 0) {
+          pdf.addImage(measureImgData, 'PNG', (pageW - measureBox.width) / 2, margin,
+            measureBox.width, measureBox.height)
         }
-        pdf.addImage(measureImgData, 'PNG', (pageW - measureW) / 2, margin, measureW, measureH)
       }
 
       const dateStr = new Date().toISOString().slice(0, 10)
@@ -426,8 +407,8 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
             {validation.level === 'error' ? <AlertCircle size={14} className="shrink-0 mt-0.5" /> : <AlertTriangle size={14} className="shrink-0 mt-0.5" />}
             <div className="space-y-0.5">
               <span className="font-medium">Mesure suspecte</span>
-              {validation.issues.map((msg, i) => (
-                <div key={i} className="opacity-80">{msg}</div>
+              {validation.issues.map((issue) => (
+                <div key={issue.code} className="opacity-80">{issue.message}</div>
               ))}
             </div>
           </div>
@@ -505,6 +486,11 @@ export default function ResultCard({ measurements, imageUrl, profileImageUrl, fa
                 {(measurements.lensDiameterOD != null || measurements.lensDiameterOG != null) && (
                   <span className="text-[9px] ml-1" style={{ color: '#6b7280' }}>
                     (OD {measurements.lensDiameterOD ?? '—'} / OG {measurements.lensDiameterOG ?? '—'})
+                  </span>
+                )}
+                {measurements.diameterMinTheorique != null && (
+                  <span className="text-[9px] ml-2" style={{ color: '#6b7280' }}>
+                    · min théorique {measurements.diameterMinTheorique} mm
                   </span>
                 )}
               </span>
