@@ -1,11 +1,19 @@
 /**
- * Catalogue de montures pour l'essayage virtuel — géométrie pure (sans React).
+ * Catalogue de montures pour l'essayage virtuel — géométrie et rendu SVG purs
+ * (sans React, sans image bitmap).
  *
- * Aucune image nécessaire : chaque forme est un tracé SVG vectoriel paramétré,
- * défini en MILLIMÈTRES dans un repère local :
+ * Repère local en MILLIMÈTRES :
  *   - origine (0, 0) = milieu entre les deux verres (centre de la monture) ;
  *   - x vers la droite, y vers le bas ;
  *   - le verre droit est dessiné centré en (0, 0), le gauche est son miroir.
+ *
+ * Rendu réaliste par empilement de couches (aucune image externe) :
+ *   - ombre portée décalée sous la monture ;
+ *   - verres : dégradé bleuté + reflets lumineux inclinés ;
+ *   - cerclage : contour sombre + matière (dégradé métal / motif écaille) +
+ *     reflet clair, pour un effet de relief ;
+ *   - pont plein « clé de voûte » (acétate) ou pont métal + plaquettes de nez ;
+ *   - charnières, rivets et amorces de branches.
  *
  * Ce n'est PAS une mesure : les dimensions servent à donner une échelle
  * crédible (« essayage indicatif »), pas à coter un appareil.
@@ -18,15 +26,31 @@ export const SECTIONS = [
 ]
 
 export const FRAME_COLORS = [
-  { id: 'noir', label: 'Noir', rim: '#111827', highlight: '#4b5563' },
-  { id: 'dore', label: 'Doré', rim: '#c9a227', highlight: '#f1d77a' },
-  { id: 'ecaille', label: 'Écaille', rim: '#7a4a1e', highlight: '#b07a3f' },
-  { id: 'argent', label: 'Argent', rim: '#9ca3af', highlight: '#e5e7eb' },
-  { id: 'bleu-marine', label: 'Bleu marine', rim: '#1e3a5f', highlight: '#3e6390' },
-  { id: 'rose-poudre', label: 'Rose poudré', rim: '#c98f98', highlight: '#f3cdd3' },
+  {
+    id: 'noir', label: 'Noir', rim: '#1f2430', dark: '#0b0d12', light: '#7b8798',
+    stops: [['0%', '#3a4152'], ['45%', '#14171f'], ['100%', '#2b3140']],
+  },
+  {
+    id: 'dore', label: 'Doré', rim: '#c9a227', dark: '#6d5210', light: '#fff3c4',
+    stops: [['0%', '#8a6a16'], ['25%', '#f7e08e'], ['45%', '#b8901f'], ['65%', '#fff3c4'], ['100%', '#9c7a18']],
+  },
+  {
+    id: 'ecaille', label: 'Écaille', rim: '#8a5522', dark: '#3a210d', light: '#c98b45',
+    pattern: 'ecaille',
+  },
+  {
+    id: 'argent', label: 'Argent', rim: '#8b95a3', dark: '#4b5563', light: '#ffffff',
+    stops: [['0%', '#5f6977'], ['25%', '#e8ecf1'], ['45%', '#98a2b0'], ['65%', '#ffffff'], ['100%', '#737d8b']],
+  },
+  {
+    id: 'bleu-marine', label: 'Bleu marine', rim: '#1e3a5f', dark: '#0c1a2c', light: '#7ba0cb',
+    stops: [['0%', '#31588a'], ['50%', '#16304f'], ['100%', '#274a75']],
+  },
+  {
+    id: 'rose-poudre', label: 'Rose poudré', rim: '#c98f98', dark: '#8a5a63', light: '#fbe6e9',
+    stops: [['0%', '#dcaab2'], ['50%', '#bd828c'], ['100%', '#e6c0c5']],
+  },
 ]
-
-export const LENS_FILL = 'rgba(203, 224, 240, 0.14)'
 
 // ── Helpers de tracé ──────────────────────────────────────────────────────────
 const KAPPA = 0.5522847498
@@ -86,11 +110,11 @@ function aviatorLensPath(w, h) {
   const hw = w / 2
   const hh = h / 2
   return [
-    `M ${round(-hw * 0.94)} ${round(-hh * 0.62)}`,
-    `C ${round(-hw * 0.55)} ${round(-hh * 1.02)} ${round(hw * 0.5)} ${round(-hh * 1.02)} ${round(hw * 0.9)} ${round(-hh * 0.68)}`,
-    `C ${round(hw * 1.04)} ${round(-hh * 0.28)} ${round(hw * 0.94)} ${round(hh * 0.35)} ${round(hw * 0.58)} ${round(hh * 0.78)}`,
-    `C ${round(hw * 0.28)} ${round(hh * 1.06)} ${round(-hw * 0.32)} ${round(hh * 1.06)} ${round(-hw * 0.62)} ${round(hh * 0.74)}`,
-    `C ${round(-hw * 0.96)} ${round(hh * 0.38)} ${round(-hw * 1.02)} ${round(-hh * 0.25)} ${round(-hw * 0.94)} ${round(-hh * 0.62)} Z`,
+    `M ${round(-hw * 0.90)} ${round(-hh * 0.55)}`,
+    `C ${round(-hw * 0.55)} ${round(-hh * 0.98)} ${round(hw * 0.45)} ${round(-hh * 0.98)} ${round(hw * 0.90)} ${round(-hh * 0.72)}`,
+    `C ${round(hw * 1.05)} ${round(-hh * 0.30)} ${round(hw * 0.98)} ${round(hh * 0.28)} ${round(hw * 0.62)} ${round(hh * 0.74)}`,
+    `C ${round(hw * 0.30)} ${round(hh * 1.10)} ${round(-hw * 0.36)} ${round(hh * 1.04)} ${round(-hw * 0.70)} ${round(hh * 0.66)}`,
+    `C ${round(-hw * 0.98)} ${round(hh * 0.25)} ${round(-hw * 1.00)} ${round(-hh * 0.25)} ${round(-hw * 0.90)} ${round(-hh * 0.55)} Z`,
   ].join(' ')
 }
 
@@ -98,12 +122,25 @@ function butterflyLensPath(w, h) {
   const hw = w / 2
   const hh = h / 2
   return [
-    `M ${round(-hw * 0.86)} ${round(-hh * 0.58)}`,
-    `C ${round(-hw * 0.4)} ${round(-hh * 0.95)} ${round(hw * 0.3)} ${round(-hh * 0.98)} ${round(hw * 1.08)} ${round(-hh * 1.12)}`,
-    `C ${round(hw * 1.06)} ${round(-hh * 0.45)} ${round(hw * 0.96)} ${round(hh * 0.3)} ${round(hw * 0.62)} ${round(hh * 0.76)}`,
-    `C ${round(hw * 0.24)} ${round(hh * 1.04)} ${round(-hw * 0.34)} ${round(hh * 1.02)} ${round(-hw * 0.68)} ${round(hh * 0.68)}`,
-    `C ${round(-hw * 0.96)} ${round(hh * 0.3)} ${round(-hw * 0.98)} ${round(-hh * 0.22)} ${round(-hw * 0.86)} ${round(-hh * 0.58)} Z`,
+    `M ${round(-hw * 0.84)} ${round(-hh * 0.56)}`,
+    `C ${round(-hw * 0.40)} ${round(-hh * 0.92)} ${round(hw * 0.25)} ${round(-hh * 0.92)} ${round(hw * 1.12)} ${round(-hh * 1.15)}`,
+    `C ${round(hw * 1.10)} ${round(-hh * 0.55)} ${round(hw * 1.02)} ${round(hh * 0.20)} ${round(hw * 0.66)} ${round(hh * 0.74)}`,
+    `C ${round(hw * 0.28)} ${round(hh * 1.06)} ${round(-hw * 0.30)} ${round(hh * 1.04)} ${round(-hw * 0.66)} ${round(hh * 0.70)}`,
+    `C ${round(-hw * 0.96)} ${round(hh * 0.32)} ${round(-hw * 1.00)} ${round(-hh * 0.20)} ${round(-hw * 0.84)} ${round(-hh * 0.56)} Z`,
   ].join(' ')
+}
+
+function wayfarerLensPath(w, h) {
+  const hw = w / 2
+  const hh = h / 2
+  return roundedPolygonPath([
+    [-hw * 0.94, -hh * 0.92],
+    [hw * 0.98, -hh * 0.98],
+    [hw * 0.86, -hh * 0.15],
+    [hw * 0.70, hh * 0.92],
+    [-hw * 0.82, hh * 0.84],
+    [-hw * 0.90, -hh * 0.10],
+  ], w * 0.18)
 }
 
 // ── Catalogue ─────────────────────────────────────────────────────────────────
@@ -111,67 +148,61 @@ function butterflyLensPath(w, h) {
 // avant application du facteur d'échelle de la section).
 export const FRAME_SHAPES = [
   {
-    id: 'aviateur',
-    label: 'Aviateur',
+    id: 'aviateur', label: 'Aviateur',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 58, lensHeight: 48, bridge: 16, rim: 2.2,
-    doubleBridge: true,
+    material: 'metal', bridgeStyle: 'double', nosePads: true,
+    lensWidth: 58, lensHeight: 50, bridge: 16, rim: 1.9,
     lensPath: aviatorLensPath,
   },
   {
-    id: 'papillon',
-    label: 'Papillon',
+    id: 'papillon', label: 'Papillon',
     sections: ['femme'],
-    lensWidth: 54, lensHeight: 40, bridge: 16, rim: 2.4,
+    material: 'acetate', bridgeStyle: 'saddle',
+    lensWidth: 54, lensHeight: 40, bridge: 16, rim: 3.2,
     lensPath: butterflyLensPath,
   },
   {
-    id: 'ronde',
-    label: 'Ronde',
+    id: 'ronde', label: 'Ronde',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 50, lensHeight: 46, bridge: 20, rim: 2.2,
+    material: 'metal', bridgeStyle: 'wire', nosePads: true,
+    lensWidth: 50, lensHeight: 48, bridge: 20, rim: 1.8,
     lensPath: (w, h) => ellipsePath(w, h),
   },
   {
-    id: 'ovale',
-    label: 'Ovale',
+    id: 'ovale', label: 'Ovale',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 52, lensHeight: 38, bridge: 18, rim: 2.1,
+    material: 'metal', bridgeStyle: 'wire', nosePads: true,
+    lensWidth: 52, lensHeight: 38, bridge: 18, rim: 1.9,
     lensPath: (w, h) => ellipsePath(w, h),
   },
   {
-    id: 'carree',
-    label: 'Carrée',
+    id: 'carree', label: 'Carrée',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 53, lensHeight: 42, bridge: 18, rim: 2.6,
+    material: 'acetate', bridgeStyle: 'saddle',
+    lensWidth: 53, lensHeight: 42, bridge: 18, rim: 3.4,
     lensPath: (w, h) => roundedRectPath(w, h, w * 0.2),
   },
   {
-    id: 'rectangulaire',
-    label: 'Rectangulaire',
+    id: 'rectangulaire', label: 'Rectangulaire',
     sections: ['femme', 'adulte', 'enfant'],
-    lensWidth: 55, lensHeight: 34, bridge: 17, rim: 2.2,
+    material: 'acetate', bridgeStyle: 'saddle',
+    lensWidth: 55, lensHeight: 34, bridge: 17, rim: 3.0,
     lensPath: (w, h) => roundedRectPath(w, h, h * 0.16),
   },
   {
-    id: 'wayfarer',
-    label: 'Wayfarer',
+    id: 'wayfarer', label: 'Wayfarer',
     sections: ['adulte'],
-    lensWidth: 54, lensHeight: 42, bridge: 17, rim: 3.0,
-    lensPath: (w, h) => roundedPolygonPath([
-      [-w * 0.5, -h * 0.45],
-      [w * 0.5, -h * 0.48],
-      [w * 0.4, h * 0.48],
-      [-w * 0.44, h * 0.44],
-    ], w * 0.16),
+    material: 'acetate', bridgeStyle: 'saddle',
+    lensWidth: 54, lensHeight: 42, bridge: 17, rim: 3.8,
+    lensPath: wayfarerLensPath,
   },
   {
-    id: 'clubmaster',
-    label: 'Clubmaster',
+    id: 'clubmaster', label: 'Clubmaster',
     sections: ['femme', 'adulte'],
-    lensWidth: 51, lensHeight: 42, bridge: 19, rim: 1.4,
-    browMm: 4.2,
-    lensPath: (w, h) => roundedRectPath(w, h, w * 0.18),
+    material: 'browline', bridgeStyle: 'wire', nosePads: true,
+    lensWidth: 51, lensHeight: 42, bridge: 19, rim: 1.2,
+    browMm: 4.4,
+    lensPath: (w, h) => roundedRectPath(w, h, w * 0.2),
   },
 ]
 
@@ -185,6 +216,16 @@ export function getFrameShape(shapeId) {
 
 export function getFrameColor(colorId) {
   return FRAME_COLORS.find((color) => color.id === colorId) || FRAME_COLORS[0]
+}
+
+function ellipsePart(fill, cx, cy, rx, ry, rotation, extra = {}) {
+  return {
+    d: ellipsePath(rx * 2, ry * 2),
+    transform: `translate(${round(cx)} ${round(cy)}) rotate(${round(rotation)})`,
+    fill,
+    stroke: 'none',
+    ...extra,
+  }
 }
 
 /**
@@ -202,66 +243,153 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
   const bridge = shape.bridge * s
   const rim = shape.rim * s
   const hw = lensWidth / 2
+  const hh = lensHeight / 2
   const cx = (lensWidth + bridge) / 2 // centre d'un verre depuis le centre monture
-  const endpiece = Math.max(2.5, shape.rim * 1.4) * s
+  const acetate = shape.material === 'acetate'
+  const endpiece = (acetate ? Math.max(3.2, shape.rim * 1.15) : Math.max(2.2, shape.rim * 1.3)) * s
   const outer = cx + hw + endpiece
+  const templeLen = 4.5 * s
   const lensD = shape.lensPath(lensWidth, lensHeight)
   const right = `translate(${round(cx)} 0)`
   const left = `translate(${round(-cx)} 0) scale(-1 1)`
+  const shadowShift = `translate(${round(0.55 * s)} ${round(1.15 * s)}) `
+  const hlShift = `translate(${round(-0.28 * s)} ${round(-0.32 * s)}) `
 
-  const parts = [
-    { kind: 'lens', d: lensD, transform: right },
-    { kind: 'lens', d: lensD, transform: left },
-  ]
-
-  // Pont entre les verres.
-  const bridgeY = -lensHeight * 0.14
-  if (shape.doubleBridge) {
-    parts.push({
-      kind: 'bridge',
-      d: `M ${round(-bridge / 2)} ${round(-lensHeight * 0.5)} Q 0 ${round(-lensHeight * 0.64)} ${round(bridge / 2)} ${round(-lensHeight * 0.5)}`,
-      strokeWidth: rim * 0.9,
-    })
-    parts.push({
-      kind: 'bridge',
-      d: `M ${round(-bridge / 2)} ${round(bridgeY)} Q 0 ${round(bridgeY - bridge * 0.35)} ${round(bridge / 2)} ${round(bridgeY)}`,
-      strokeWidth: rim * 0.85,
-    })
-  } else {
-    parts.push({
-      kind: 'bridge',
-      d: `M ${round(-bridge / 2)} ${round(bridgeY)} Q 0 ${round(bridgeY - bridge * 0.3)} ${round(bridge / 2)} ${round(bridgeY)}`,
-      strokeWidth: rim,
+  const shadows = []
+  const parts = []
+  const addShadowStroke = (d, transform = '', strokeWidth = rim) => {
+    shadows.push({
+      d, transform: `${shadowShift}${transform}`,
+      fill: 'none', stroke: 'shadow', strokeWidth: strokeWidth + 0.35, opacity: 0.18,
     })
   }
+  const addRimLayers = (d, transform = '', width = rim, { outline = true, highlight = true } = {}) => {
+    if (outline) {
+      parts.push({
+        d, transform, fill: 'none', stroke: 'dark',
+        strokeWidth: width + (acetate ? 0.95 : 0.55),
+      })
+    }
+    parts.push({ d, transform, fill: 'none', stroke: 'rim', strokeWidth: width })
+    if (highlight) {
+      parts.push({
+        d, transform: `${hlShift}${transform}`, fill: 'none', stroke: 'light',
+        strokeWidth: width * 0.34, opacity: 0.55,
+      })
+    }
+  }
 
-  // Branches (amorces de charnières visibles de face).
+  // ── Verres + reflets ────────────────────────────────────────────────────────
+  parts.push({ d: lensD, transform: right, fill: 'glass', stroke: 'none' })
+  parts.push({ d: lensD, transform: left, fill: 'glass', stroke: 'none' })
   for (const side of [-1, 1]) {
+    parts.push(ellipsePart('glare', side * (cx - hw * 0.22), -hh * 0.36,
+      hw * 0.31, hh * 0.12, -26 * side, { opacity: 0.22 }))
+    parts.push(ellipsePart('glare', side * (cx + hw * 0.20), hh * 0.34,
+      hw * 0.13, hh * 0.06, -26 * side, { opacity: 0.12 }))
+  }
+
+  // ── Amorces de branches (derrière la face avant) ────────────────────────────
+  for (const side of [-1, 1]) {
+    const d = `M ${round(side * (outer - 0.3))} ${round(-lensHeight * 0.12)} L ${round(side * (outer + templeLen))} ${round(-lensHeight * 0.02)}`
     parts.push({
-      kind: 'endpiece',
-      d: `M ${round(side * (cx + hw * 0.92))} ${round(-lensHeight * 0.12)} L ${round(side * (cx + hw + endpiece))} ${round(-lensHeight * 0.1)}`,
-      strokeWidth: rim,
+      d, fill: 'none', stroke: 'temple',
+      strokeWidth: (acetate ? rim * 0.8 : rim * 1.1), opacity: 0.55,
     })
   }
 
-  // Cerclage des verres.
-  parts.push({ kind: 'rim', d: lensD, transform: right, strokeWidth: rim })
-  parts.push({ kind: 'rim', d: lensD, transform: left, strokeWidth: rim })
+  // ── Pont ────────────────────────────────────────────────────────────────────
+  if (shape.bridgeStyle === 'saddle') {
+    // Pont plein en acétate, avec échancrure « clé de voûte ».
+    const e = bridge / 2 + hw * 0.13
+    const d = [
+      `M ${round(-e)} ${round(-lensHeight * 0.36)}`,
+      `Q 0 ${round(-lensHeight * 0.58)} ${round(e)} ${round(-lensHeight * 0.36)}`,
+      `L ${round(e)} ${round(-lensHeight * 0.10)}`,
+      `Q ${round(e * 0.5)} ${round(-lensHeight * 0.02)} 0 ${round(-lensHeight * 0.16)}`,
+      `Q ${round(-e * 0.5)} ${round(-lensHeight * 0.02)} ${round(-e)} ${round(-lensHeight * 0.10)} Z`,
+    ].join(' ')
+    shadows.push({
+      d, transform: shadowShift, fill: 'shadow', stroke: 'none', opacity: 0.16,
+    })
+    parts.push({ d, fill: 'rim', stroke: 'dark', strokeWidth: 0.6 * s, strokeLinejoin: 'round' })
+  } else if (shape.bridgeStyle === 'double') {
+    // Aviateur : barre supérieure + pont inférieur.
+    const top = `M ${round(-bridge / 2)} ${round(-lensHeight * 0.46)} Q 0 ${round(-lensHeight * 0.54)} ${round(bridge / 2)} ${round(-lensHeight * 0.46)}`
+    const low = `M ${round(-bridge / 2)} ${round(-lensHeight * 0.06)} Q 0 ${round(-lensHeight * 0.20)} ${round(bridge / 2)} ${round(-lensHeight * 0.06)}`
+    addShadowStroke(top, '', rim * 1.6)
+    addShadowStroke(low, '', rim * 1.3)
+    addRimLayers(top, '', rim * 1.6, { highlight: false })
+    addRimLayers(low, '', rim * 1.3, { highlight: false })
+  } else {
+    // Pont fil (métal).
+    const y = -lensHeight * 0.10
+    const d = `M ${round(-bridge / 2)} ${round(y)} Q 0 ${round(y - lensHeight * 0.10)} ${round(bridge / 2)} ${round(y)}`
+    addShadowStroke(d, '', rim * 1.25)
+    addRimLayers(d, '', rim * 1.25, { highlight: false })
+  }
 
-  // Barre supérieure (clubmaster).
+  // ── Plaquettes de nez (montures métal) ──────────────────────────────────────
+  if (shape.nosePads) {
+    for (const side of [-1, 1]) {
+      const px = side * (bridge * 0.34 + 0.9 * s)
+      const py = lensHeight * 0.05
+      const wire = `M ${round(side * bridge / 2)} ${round(-lensHeight * 0.08)} Q ${round(px + side * 0.8 * s)} ${round(-lensHeight * 0.02)} ${round(px)} ${round(py)}`
+      parts.push({
+        d: wire, fill: 'none', stroke: 'rim', strokeWidth: Math.max(0.6 * s, rim * 0.55),
+      })
+      parts.push(ellipsePart('nosepad', px, py, 1.3 * s, 2.8 * s, side * 12, {
+        stroke: 'nosepad-edge', strokeWidth: 0.35 * s,
+      }))
+    }
+  }
+
+  // ── Barre supérieure (clubmaster) ───────────────────────────────────────────
   if (shape.browMm) {
-    parts.push({
-      kind: 'brow',
-      d: `M ${round(-(cx + hw * 0.94))} ${round(-lensHeight * 0.44)} Q 0 ${round(-lensHeight * 0.7)} ${round(cx + hw * 0.94)} ${round(-lensHeight * 0.44)}`,
-      strokeWidth: shape.browMm * s,
-    })
+    const browW = shape.browMm * s
+    const d = `M ${round(-(cx + hw * 0.94))} ${round(-lensHeight * 0.44)} Q 0 ${round(-lensHeight * 0.70)} ${round(cx + hw * 0.94)} ${round(-lensHeight * 0.44)}`
+    addShadowStroke(d, '', browW)
+    addRimLayers(d, '', browW, { highlight: true })
   }
 
-  const top = -lensHeight * 0.78
-  const bottom = lensHeight * 0.7
-  const widthMm = outer * 2 + 4
-  const heightMm = bottom - top
-  const viewBox = `${round(-widthMm / 2)} ${round(top)} ${round(widthMm)} ${round(heightMm)}`
+  // ── Cerclage des verres ─────────────────────────────────────────────────────
+  for (const transform of [right, left]) {
+    addShadowStroke(lensD, transform, rim)
+    addRimLayers(lensD, transform, rim)
+  }
+
+  // ── Charnières, embouts et rivets ───────────────────────────────────────────
+  for (const side of [-1, 1]) {
+    if (acetate) {
+      const ex = cx + hw * 0.86
+      const d = [
+        `M ${round(side * ex)} ${round(-lensHeight * 0.27)}`,
+        `L ${round(side * outer)} ${round(-lensHeight * 0.25)}`,
+        `Q ${round(side * (outer + 0.6 * s))} ${round(-lensHeight * 0.13)} ${round(side * outer)} ${round(-lensHeight * 0.01)}`,
+        `L ${round(side * (cx + hw * 0.88))} ${round(-lensHeight * 0.03)} Z`,
+      ].join(' ')
+      shadows.push({
+        d, transform: shadowShift, fill: 'shadow', stroke: 'none', opacity: 0.16,
+      })
+      parts.push({ d, fill: 'rim', stroke: 'dark', strokeWidth: 0.7 * s, strokeLinejoin: 'round' })
+      parts.push(ellipsePart('rivet', side * (outer - 1.8 * s), -lensHeight * 0.115,
+        0.65 * s, 0.65 * s, 0, { stroke: 'dark', strokeWidth: 0.25 * s }))
+    } else {
+      const d = `M ${round(side * (cx + hw * 0.92))} ${round(-lensHeight * 0.12)} L ${round(side * outer)} ${round(-lensHeight * 0.10)}`
+      addShadowStroke(d, '', rim * 1.2)
+      addRimLayers(d, '', rim * 1.2, { highlight: false })
+      parts.push(ellipsePart('rivet', side * (outer - 0.6 * s), -lensHeight * 0.10,
+        0.75 * s, 1.15 * s, side * 8, { stroke: 'dark', strokeWidth: 0.25 * s }))
+    }
+  }
+
+  const allParts = [...shadows, ...parts]
+
+  const viewW = (outer + templeLen) * 2 + 6
+  const top = -lensHeight * 0.82
+  const bottom = lensHeight * 0.64
+  const viewH = bottom - top
+  const viewBox = `${round(-viewW / 2)} ${round(top)} ${round(viewW)} ${round(viewH)}`
 
   return {
     shapeId: shape.id,
@@ -276,9 +404,9 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
     widthMm: outer * 2,
     eyeDropMm: lensHeight * 0.12,
     viewBox,
-    widthBox: widthMm,
-    heightBox: heightMm,
-    parts,
+    widthBox: viewW,
+    heightBox: viewH,
+    parts: allParts,
   }
 }
 
@@ -317,36 +445,80 @@ export function frameTransform(anchors, geometry, { scale = 1, offsetX = 0, offs
   }
 }
 
-/** Attributs SVG d'une pièce (pour le rendu React ou l'export). */
-export function partAttrs(part, geometry) {
-  if (part.kind === 'lens') {
-    return { fill: LENS_FILL, stroke: 'none' }
-  }
-  return {
-    fill: 'none',
-    stroke: geometry.color.rim,
-    strokeWidth: part.strokeWidth,
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
-  }
-}
-
-/** Rendu SVG d'une pièce en chaîne (export PNG, vignettes). */
-export function partMarkup(part, geometry) {
-  const color = geometry.color
-  const attrs = part.kind === 'lens'
-    ? `fill="${LENS_FILL}" stroke="none"`
-    : `fill="none" stroke="${color.rim}" stroke-width="${round(part.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"`
-  const transform = part.transform ? ` transform="${part.transform}"` : ''
-  let out = `<path d="${part.d}" ${attrs}${transform}/>`
-  if (part.kind === 'rim' || part.kind === 'brow') {
-    // Reflet discret : trait clair fin superposé au cerclage.
-    out += `<path d="${part.d}" fill="none" stroke="${color.highlight}" stroke-opacity="0.3" stroke-width="${round(part.strokeWidth * 0.3)}" stroke-linecap="round" stroke-linejoin="round"${transform}/>`
+// ── Définitions SVG (dégradés / motif) et rendu des pièces ────────────────────
+/** `<defs>` de la monture : dégradé des verres + peinture de la matière. */
+export function frameDefsMarkup(geometry, prefix = 'frame') {
+  const c = geometry.color
+  let out = `<linearGradient id="${prefix}-lens" x1="0" y1="0" x2="0.3" y2="1">`
+    + '<stop offset="0%" stop-color="#eaf4ff" stop-opacity="0.42"/>'
+    + '<stop offset="45%" stop-color="#bcd4ea" stop-opacity="0.15"/>'
+    + '<stop offset="75%" stop-color="#9fbdd9" stop-opacity="0.08"/>'
+    + '<stop offset="100%" stop-color="#7d9fbe" stop-opacity="0.22"/>'
+    + '</linearGradient>'
+  if (c.pattern === 'ecaille') {
+    out += `<pattern id="${prefix}-rim" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(28)">`
+      + `<rect width="8" height="8" fill="${c.rim}"/>`
+      + `<ellipse cx="2" cy="2" rx="2.3" ry="1.4" fill="${c.dark}" opacity="0.85"/>`
+      + `<ellipse cx="6" cy="5.4" rx="2.7" ry="1.6" fill="${c.light}" opacity="0.7"/>`
+      + `<ellipse cx="4.8" cy="1.2" rx="1.3" ry="0.8" fill="${c.light}" opacity="0.5"/>`
+      + `<ellipse cx="1" cy="6.6" rx="1.7" ry="1" fill="${c.dark}" opacity="0.7"/>`
+      + '</pattern>'
+  } else {
+    const stops = (c.stops || []).map(([offset, color, opacity]) =>
+      `<stop offset="${offset}" stop-color="${color}"${opacity != null ? ` stop-opacity="${opacity}"` : ''}/>`).join('')
+    out += `<linearGradient id="${prefix}-rim" x1="0" y1="0" x2="0.9" y2="1">${stops}</linearGradient>`
   }
   return out
 }
 
-/** La monture seule (repère local en mm), utilisable dans un <svg viewBox=geometry.viewBox>. */
-export function frameMarkup(geometry) {
-  return geometry.parts.map((part) => partMarkup(part, geometry)).join('')
+/** Attributs SVG d'une pièce, prêts pour React (`<path {...partAttrs(...)} />`). */
+export function partAttrs(part, geometry, prefix = 'frame') {
+  const c = geometry.color
+  const resolve = (token) => {
+    switch (token) {
+      case 'rim': return `url(#${prefix}-rim)`
+      case 'glass': return `url(#${prefix}-lens)`
+      case 'glare': return '#ffffff'
+      case 'dark': return c.dark
+      case 'light': return c.light
+      case 'shadow': return '#000000'
+      case 'temple': return c.dark
+      case 'nosepad': return 'rgba(240,244,248,0.55)'
+      case 'nosepad-edge': return 'rgba(120,132,148,0.6)'
+      case 'rivet': return '#d9dfe7'
+      default: return 'none'
+    }
+  }
+  const attrs = {
+    fill: resolve(part.fill),
+    stroke: resolve(part.stroke),
+  }
+  if (part.stroke && part.stroke !== 'none') {
+    attrs.strokeWidth = round(part.strokeWidth ?? 0.5)
+    attrs.strokeLinecap = part.strokeLinecap || 'round'
+    attrs.strokeLinejoin = part.strokeLinejoin || 'round'
+  }
+  if (part.opacity != null) attrs.opacity = part.opacity
+  if (part.fillRule) attrs.fillRule = part.fillRule
+  return attrs
+}
+
+/** Rendu SVG d'une pièce en chaîne (export PNG, vignettes). */
+export function partMarkup(part, geometry, prefix = 'frame') {
+  const attrs = partAttrs(part, geometry, prefix)
+  const attrString = Object.entries(attrs)
+    .map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}="${v}"`)
+    .join(' ')
+  const transform = part.transform ? ` transform="${part.transform}"` : ''
+  return `<path d="${part.d}" ${attrString}${transform}/>`
+}
+
+/** Corps de la monture (repère local en mm), sans les `<defs>`. */
+export function frameBodyMarkup(geometry, prefix = 'frame') {
+  return geometry.parts.map((part) => partMarkup(part, geometry, prefix)).join('')
+}
+
+/** Monture complète (défs + tracés) en chaîne SVG. */
+export function frameMarkup(geometry, prefix = 'frame') {
+  return `<defs>${frameDefsMarkup(geometry, prefix)}</defs>${frameBodyMarkup(geometry, prefix)}`
 }

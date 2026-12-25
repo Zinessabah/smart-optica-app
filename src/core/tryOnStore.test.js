@@ -88,6 +88,7 @@ describe('export de la monture', () => {
     expect(svg).toContain('height="400"')
     expect(svg).toContain('viewBox="0 0 1000 800"')
     expect(svg).toContain(t.transform)
-    expect(svg).toContain('#c9a227')
+    expect(svg).toContain('#f7e08e')  // dégradé métallique doré
+    expect(svg).toContain('<defs>')
   })
 })

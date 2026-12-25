@@ -7,7 +7,7 @@
  *    externe) puis posée par-dessus.
  * Aucun envoi réseau : tout se fait dans le navigateur.
  */
-import { frameMarkup } from './frameStyles'
+import { frameDefsMarkup, frameBodyMarkup } from './frameStyles'
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -20,7 +20,9 @@ function loadImage(src) {
 
 /** Couche SVG de la monture seule, aux dimensions de sortie, en data URL. */
 export function frameLayerDataUrl({ imageWidth, imageHeight, outputWidth, outputHeight, geometry, transform }) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}"><g transform="${transform}">${frameMarkup(geometry)}</g></svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">`
+    + `<defs>${frameDefsMarkup(geometry, 'frame')}</defs>`
+    + `<g transform="${transform}">${frameBodyMarkup(geometry, 'frame')}</g></svg>`
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 

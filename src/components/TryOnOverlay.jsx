@@ -6,8 +6,8 @@
  * au doigt/souris : le composant ne fait que remonter le décalage en pixels
  * image (`onOffsetChange`), le parent garde l'état.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { frameTransform, partAttrs } from '../core/frameStyles'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { frameTransform, partAttrs, frameDefsMarkup } from '../core/frameStyles'
 
 export default function TryOnOverlay({
   imageUrl,
@@ -22,6 +22,8 @@ export default function TryOnOverlay({
   const [size, setSize] = useState(null)
   const svgRef = useRef(null)
   const drag = useRef(null)
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const prefix = `frame${uid}`
 
   useEffect(() => {
     if (!imageUrl) { setSize(null); return }
@@ -93,15 +95,10 @@ export default function TryOnOverlay({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}>
+          <defs dangerouslySetInnerHTML={{ __html: frameDefsMarkup(geometry, prefix) }} />
           <g transform={transform.transform} data-frame={geometry.shapeId} data-color={geometry.colorId}>
             {geometry.parts.map((part, i) => (
-              <path key={i} d={part.d} transform={part.transform} {...partAttrs(part, geometry)} />
-            ))}
-            {/* Reflet discret sur le cerclage et la barre supérieure. */}
-            {geometry.parts.filter((p) => p.kind === 'rim' || p.kind === 'brow').map((part, i) => (
-              <path key={`hl-${i}`} d={part.d} transform={part.transform}
-                fill="none" stroke={geometry.color.highlight} strokeOpacity={0.3}
-                strokeWidth={part.strokeWidth * 0.3} strokeLinecap="round" strokeLinejoin="round" />
+              <path key={i} d={part.d} transform={part.transform} {...partAttrs(part, geometry, prefix)} />
             ))}
           </g>
         </svg>

@@ -8,7 +8,7 @@
  * export de l'image. Aucune mesure clinique, aucune photo envoyée hors du
  * serveur local habituel ; les essais restent dans le navigateur.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import {
   ArrowLeft, Loader2, AlertTriangle, Camera, Home, Glasses, Bookmark,
   BookmarkCheck, Download, Trash2, Check, RotateCcw, Images,
@@ -18,7 +18,7 @@ import TryOnOverlay from '../components/TryOnOverlay'
 import { analyzeFaceShape } from '../services/api'
 import {
   SECTIONS, FRAME_COLORS, framesForSection, getFrameGeometry,
-  frameTransform, partAttrs,
+  frameTransform, partAttrs, frameDefsMarkup,
 } from '../core/frameStyles'
 import {
   loadTryOns, addTryOn, removeTryOn, setChosenTryOn, clearTryOns,
@@ -38,14 +38,17 @@ function slugify(text) {
 }
 
 function FrameThumb({ shapeId, sectionId, colorId, size = 'md' }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const prefix = `thumb${uid}`
   const geo = getFrameGeometry(shapeId, sectionId, colorId)
   if (!geo) return null
   return (
     <svg viewBox={geo.viewBox} preserveAspectRatio="xMidYMid meet" aria-hidden="true"
-      className={size === 'sm' ? 'w-16 h-10' : 'w-20 h-12'}>
+      className={size === 'sm' ? 'w-16 h-10' : 'w-24 h-14'}>
+      <defs dangerouslySetInnerHTML={{ __html: frameDefsMarkup(geo, prefix) }} />
       {geo.parts.map((part, i) => (
         <path key={i} d={part.d} transform={part.transform}
-          {...partAttrs(part, geo)} vectorEffect="none" />
+          {...partAttrs(part, geo, prefix)} />
       ))}
     </svg>
   )

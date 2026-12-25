@@ -49,11 +49,16 @@ describe('TryOnOverlay — monture sur la photo', () => {
     const t = frameTransform(anchors, geometry)
     expect(g.getAttribute('transform')).toBe(t.transform)
     expect(g.getAttribute('data-color')).toBe('dore')
-    // Deux verres + deux cerclages au minimum, tous tracés.
+    // Verres, reflets, cerclages, pont, charnières : nombreux tracés valides.
     const paths = [...g.querySelectorAll('path')]
-    expect(paths.length).toBeGreaterThanOrEqual(4)
+    expect(paths.length).toBeGreaterThanOrEqual(10)
     expect(paths.every((p) => (p.getAttribute('d') || '').length > 10)).toBe(true)
-    expect(paths.some((p) => p.getAttribute('stroke') === '#c9a227')).toBe(true)
+    expect(paths.some((p) => (p.getAttribute('fill') || '').includes('-lens)'))).toBe(true)
+    expect(paths.some((p) => (p.getAttribute('stroke') || '').includes('-rim)'))).toBe(true)
+    // Les définitions (dégradé doré) sont présentes dans le SVG.
+    const defs = container.querySelector('svg defs')
+    expect(defs).not.toBeNull()
+    expect(defs.innerHTML).toContain('#f7e08e')
   })
 
   it('remonte le déplacement en pixels image pendant le glissement', async () => {

@@ -7,6 +7,7 @@ import {
   getFrameGeometry,
   frameTransform,
   frameMarkup,
+  frameDefsMarkup,
 } from './frameStyles'
 
 describe('catalogue de montures', () => {
@@ -27,14 +28,17 @@ describe('catalogue de montures', () => {
     expect(FRAME_COLORS.length).toBeGreaterThanOrEqual(6)
   })
 
-  it('chaque forme × section produit deux verres et deux cerclages', () => {
+  it('chaque forme × section produit deux verres, un cerclage et des reflets', () => {
     for (const shape of FRAME_SHAPES) {
       for (const sectionId of shape.sections) {
         const geo = getFrameGeometry(shape.id, sectionId)
         expect(geo).not.toBeNull()
-        expect(geo.parts.filter((p) => p.kind === 'lens')).toHaveLength(2)
-        expect(geo.parts.filter((p) => p.kind === 'rim')).toHaveLength(2)
-        expect(geo.parts.some((p) => p.kind === 'bridge')).toBe(true)
+        expect(geo.parts.filter((p) => p.fill === 'glass')).toHaveLength(2)
+        // Deux cerclages principaux au minimum (peinture « rim »).
+        expect(geo.parts.filter((p) => p.stroke === 'rim' && p.fill === 'none').length).toBeGreaterThanOrEqual(2)
+        expect(geo.parts.some((p) => p.fill === 'glare')).toBe(true)
+        expect(geo.parts.some((p) => p.stroke === 'dark')).toBe(true)
+        expect(geo.parts.some((p) => p.stroke === 'shadow' || p.fill === 'shadow')).toBe(true)
         for (const part of geo.parts) {
           expect(part.d.length).toBeGreaterThan(10)
           expect(part.d).not.toContain('NaN')
@@ -45,18 +49,40 @@ describe('catalogue de montures', () => {
     }
   })
 
+  it('les montures métal ont des plaquettes de nez, l\'acétate un pont plein', () => {
+    const metal = getFrameGeometry('aviateur', 'adulte')
+    expect(metal.parts.some((p) => p.fill === 'nosepad')).toBe(true)
+    const acetate = getFrameGeometry('wayfarer', 'adulte')
+    expect(acetate.parts.some((p) => p.fill === 'rim' && p.stroke === 'dark')).toBe(true)
+    const club = getFrameGeometry('clubmaster', 'adulte')
+    // Barre supérieure épaisse + plaquettes.
+    expect(club.parts.some((p) => p.fill === 'nosepad')).toBe(true)
+  })
+
   it('refuse une forme absente de la section', () => {
     expect(getFrameGeometry('papillon', 'adulte')).toBeNull()
     expect(getFrameGeometry('wayfarer', 'enfant')).toBeNull()
     expect(getFrameGeometry('inconnue', 'adulte')).toBeNull()
   })
 
-  it('applique le coloris choisi', () => {
-    const geo = getFrameGeometry('ronde', 'adulte', 'dore')
-    expect(geo.color.rim).toBe('#c9a227')
-    const markup = frameMarkup(geo)
-    expect(markup).toContain('#c9a227')
+  it('applique la matière et le coloris choisis', () => {
+    const dore = getFrameGeometry('ronde', 'adulte', 'dore')
+    expect(dore.color.rim).toBe('#c9a227')
+    const markup = frameMarkup(dore)
+    // Dégradé métallique + référence à la peinture « rim ».
+    expect(markup).toContain('#f7e08e')
+    expect(markup).toContain('url(#frame-rim)')
     expect(markup).toContain('<path d="M')
+
+    const ecaille = getFrameGeometry('carree', 'adulte', 'ecaille')
+    const defs = frameDefsMarkup(ecaille, 'x')
+    expect(ecaille.color.pattern).toBe('ecaille')
+    expect(defs).toContain('<pattern id="x-rim"')
+    expect(defs).toContain('#8a5522')
+    // Les reflets des verres sont des ellipses blanches translucides.
+    const glare = ecaille.parts.filter((p) => p.fill === 'glare')
+    expect(glare.length).toBe(4)
+    expect(glare.every((p) => p.opacity > 0 && p.opacity < 0.5)).toBe(true)
   })
 
   it('la monture enfant est plus petite que la même monture adulte', () => {
