@@ -162,3 +162,75 @@ def test_pose_depuis_matrice():
 def test_matrice_absente_ne_plante_pas():
     assert face_shape.pose_from_matrix(None) is None
     assert face_shape.pose_from_matrix(np.zeros((4, 4))) is None
+
+
+# ── Ancrages pour l'essayage virtuel ─────────────────────────────────────────
+
+def _landmarks_ancrages(width=1000, height=1000, roll_deg=0.0):
+    """Landmarks avec iris, pont du nez et joues positionnés explicitement."""
+    pts = _landmarks_visage(width, height)
+
+    def set_pt(idx, x, y):
+        pts[idx] = SimpleNamespace(x=x, y=y, z=0.0)
+
+    # Iris : gauche image (0.40, 0.40), droite image (0.60, 0.40)
+    set_pt(face_shape.IRIS_L, 0.40, 0.40)
+    set_pt(face_shape.IRIS_R, 0.60, 0.40)
+    if roll_deg:
+        import math
+        rad = math.radians(roll_deg)
+        cx, cy, half = 0.50, 0.40, 0.10
+        set_pt(face_shape.IRIS_L, cx - half * math.cos(rad), cy - half * math.sin(rad))
+        set_pt(face_shape.IRIS_R, cx + half * math.cos(rad), cy + half * math.sin(rad))
+    set_pt(face_shape.NOSE_BRIDGE, 0.50, 0.38)
+    return pts
+
+
+def test_ancrages_iris_et_pont():
+    a = face_shape.anchors_from_landmarks(_landmarks_ancrages(), 1000, 1000)
+    assert a is not None
+    assert a["eye_left"] == pytest.approx({"x": 400.0, "y": 400.0})
+    assert a["eye_right"] == pytest.approx({"x": 600.0, "y": 400.0})
+    assert a["bridge"] == pytest.approx({"x": 500.0, "y": 380.0})
+    assert a["pd_px"] == pytest.approx(200.0, abs=0.2)
+    assert a["face_width_px"] == pytest.approx(500.0, abs=0.2)
+    assert a["roll_deg"] == pytest.approx(0.0, abs=0.1)
+
+
+def test_ancrages_suivent_la_ligne_des_yeux():
+    a = face_shape.anchors_from_landmarks(_landmarks_ancrages(roll_deg=10.0), 1000, 1000)
+    assert a["roll_deg"] == pytest.approx(10.0, abs=0.2)
+
+
+def test_ancrages_sans_iris_utilisent_le_contour_des_yeux():
+    pts = [SimpleNamespace(x=0.5, y=0.5, z=0.0) for _ in range(468)]  # modèle 468 sans iris
+    for i in face_shape.EYE_CONTOUR_L:
+        pts[i] = SimpleNamespace(x=0.40, y=0.40, z=0.0)
+    for i in face_shape.EYE_CONTOUR_R:
+        pts[i] = SimpleNamespace(x=0.60, y=0.40, z=0.0)
+    for i in face_shape.EYE_CONTOUR_L[:2]:
+        pts[i] = SimpleNamespace(x=0.38, y=0.42, z=0.0)
+    for i in face_shape.EYE_CONTOUR_R[:2]:
+        pts[i] = SimpleNamespace(x=0.62, y=0.42, z=0.0)
+    pts[face_shape.NOSE_BRIDGE] = SimpleNamespace(x=0.50, y=0.38, z=0.0)
+    pts[face_shape.CHEEK_L] = SimpleNamespace(x=0.25, y=0.50, z=0.0)
+    pts[face_shape.CHEEK_R] = SimpleNamespace(x=0.75, y=0.50, z=0.0)
+    a = face_shape.anchors_from_landmarks(pts, 1000, 1000)
+    assert a is not None
+    assert a["eye_left"]["x"] == pytest.approx(390.0, abs=0.2)
+    assert a["eye_right"]["x"] == pytest.approx(610.0, abs=0.2)
+
+
+def test_ancrages_disponibles_meme_si_forme_indeterminee():
+    pose = {"yaw_deg": 30.0, "pitch_deg": 0.0, "roll_deg": 0.0}
+    res = face_shape.analyse_face_shape(
+        _landmarks_ancrages(), 1000, 1000, pose=pose)
+    assert res["shape"] == "indeterminee"
+    assert res["anchors"] is not None
+    assert res["anchors"]["pd_px"] == pytest.approx(200.0, abs=0.2)
+
+
+def test_ancrages_absents_si_landmarks_vides():
+    assert face_shape.anchors_from_landmarks([], 1000, 1000) is None
+    res = face_shape.analyse_face_shape([], 1000, 1000)
+    assert res["anchors"] is None
