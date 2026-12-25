@@ -1,0 +1,93 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import {
+  STORE_KEY, MAX_TRYONS, loadTryOns, addTryOn, removeTryOn, setChosenTryOn, clearTryOns,
+} from './tryOnStore'
+import { frameLayerDataUrl } from './tryOnExport'
+import { getFrameGeometry, frameTransform } from './frameStyles'
+
+function memStorage(initial = {}) {
+  const data = { ...initial }
+  return {
+    getItem: (k) => (k in data ? data[k] : null),
+    setItem: (k, v) => { data[k] = String(v) },
+    removeItem: (k) => { delete data[k] },
+    _data: data,
+  }
+}
+
+const item = (id, extra = {}) => ({
+  id,
+  frameId: 'ronde', frameLabel: 'Ronde', colorId: 'noir', colorLabel: 'Noir',
+  sectionId: 'adulte', sectionLabel: 'Adulte', image: 'data:image/jpeg;base64,AAAA',
+  ...extra,
+})
+
+describe('stockage local « Mes essayages »', () => {
+  let storage
+  beforeEach(() => { storage = memStorage() })
+
+  it('ajoute un essai et le relit', () => {
+    addTryOn(item('a'), storage)
+    const list = loadTryOns(storage)
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe('a')
+    expect(list[0].chosen).toBe(false)
+    expect(JSON.parse(storage.getItem(STORE_KEY)).version).toBe(1)
+  })
+
+  it('garde le plus récent en tête et plafonne la liste', () => {
+    for (let i = 0; i < MAX_TRYONS + 3; i++) addTryOn(item(`e${i}`), storage)
+    const list = loadTryOns(storage)
+    expect(list).toHaveLength(MAX_TRYONS)
+    expect(list[0].id).toBe(`e${MAX_TRYONS + 2}`)
+  })
+
+  it('un seul choix à la fois, cliquer à nouveau retire le choix', () => {
+    addTryOn(item('a'), storage)
+    addTryOn(item('b'), storage)
+    setChosenTryOn('a', storage)
+    expect(loadTryOns(storage).find((i) => i.id === 'a').chosen).toBe(true)
+    setChosenTryOn('b', storage)
+    expect(loadTryOns(storage).filter((i) => i.chosen).map((i) => i.id)).toEqual(['b'])
+    setChosenTryOn('b', storage)
+    expect(loadTryOns(storage).filter((i) => i.chosen)).toHaveLength(0)
+  })
+
+  it('supprime un essai et vide la liste', () => {
+    addTryOn(item('a'), storage)
+    addTryOn(item('b'), storage)
+    removeTryOn('a', storage)
+    expect(loadTryOns(storage).map((i) => i.id)).toEqual(['b'])
+    clearTryOns(storage)
+    expect(loadTryOns(storage)).toEqual([])
+  })
+
+  it('tolère un stockage corrompu', () => {
+    storage.setItem(STORE_KEY, '{pas du json')
+    expect(loadTryOns(storage)).toEqual([])
+    storage.setItem(STORE_KEY, JSON.stringify({ items: 'x' }))
+    expect(loadTryOns(storage)).toEqual([])
+  })
+})
+
+describe('export de la monture', () => {
+  it('génère une couche SVG aux dimensions de sortie', () => {
+    const geo = getFrameGeometry('ronde', 'adulte', 'dore')
+    const anchors = {
+      eye_left: { x: 400, y: 400 }, eye_right: { x: 600, y: 400 },
+      face_width_px: 500, roll_deg: 0,
+    }
+    const t = frameTransform(anchors, geo)
+    const url = frameLayerDataUrl({
+      imageWidth: 1000, imageHeight: 800, outputWidth: 500, outputHeight: 400,
+      geometry: geo, transform: t.transform,
+    })
+    expect(url.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true)
+    const svg = decodeURIComponent(url.split(',')[1])
+    expect(svg).toContain('width="500"')
+    expect(svg).toContain('height="400"')
+    expect(svg).toContain('viewBox="0 0 1000 800"')
+    expect(svg).toContain(t.transform)
+    expect(svg).toContain('#c9a227')
+  })
+})

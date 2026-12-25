@@ -1,0 +1,102 @@
+/**
+ * Export d'un essayage en image (PNG plein format ou vignette JPEG).
+ *
+ * La photo et la monture (SVG vectoriel) sont composées sur un canvas :
+ *  - la photo est dessinée telle quelle ;
+ *  - la monture est rasterisée à part depuis son SVG (data URL, sans requête
+ *    externe) puis posée par-dessus.
+ * Aucun envoi réseau : tout se fait dans le navigateur.
+ */
+import { frameMarkup } from './frameStyles'
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Image illisible'))
+    img.src = src
+  })
+}
+
+/** Couche SVG de la monture seule, aux dimensions de sortie, en data URL. */
+export function frameLayerDataUrl({ imageWidth, imageHeight, outputWidth, outputHeight, geometry, transform }) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}"><g transform="${transform}">${frameMarkup(geometry)}</g></svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+/**
+ * Compose photo + monture et renvoie un Blob image.
+ * `maxSide` réduit la sortie (vignette) sans déformer ; sinon résolution d'origine.
+ */
+export async function renderTryOnBlob({
+  imageUrl,
+  imageWidth,
+  imageHeight,
+  geometry,
+  transform,
+  maxSide = null,
+  mime = 'image/png',
+  quality = 0.92,
+}) {
+  if (!imageUrl || !geometry || !transform || !imageWidth || !imageHeight) {
+    throw new Error('Paramètres d’export incomplets')
+  }
+  const longSide = Math.max(imageWidth, imageHeight)
+  const ratio = maxSide && longSide > maxSide ? maxSide / longSide : 1
+  const outW = Math.max(1, Math.round(imageWidth * ratio))
+  const outH = Math.max(1, Math.round(imageHeight * ratio))
+
+  const [photo, layer] = await Promise.all([
+    loadImage(imageUrl),
+    loadImage(frameLayerDataUrl({
+      imageWidth, imageHeight, outputWidth: outW, outputHeight: outH, geometry, transform,
+    })),
+  ])
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(photo, 0, 0, outW, outH)
+  ctx.drawImage(layer, 0, 0, outW, outH)
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob)
+      else reject(new Error('Export impossible'))
+    }, mime, quality)
+  })
+}
+
+export function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('Lecture impossible'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+export function dataUrlToBlob(dataUrl) {
+  const [head, body] = String(dataUrl).split(',')
+  const mime = /data:([^;]+)/.exec(head || '')?.[1] || 'image/jpeg'
+  const bin = atob(body || '')
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type: mime })
+}
+
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function downloadDataUrl(dataUrl, filename) {
+  downloadBlob(dataUrlToBlob(dataUrl), filename)
+}
