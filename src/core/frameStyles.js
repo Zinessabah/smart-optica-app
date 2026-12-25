@@ -248,7 +248,6 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
   const acetate = shape.material === 'acetate'
   const endpiece = (acetate ? Math.max(3.2, shape.rim * 1.15) : Math.max(2.2, shape.rim * 1.3)) * s
   const outer = cx + hw + endpiece
-  const templeLen = 4.5 * s
   const lensD = shape.lensPath(lensWidth, lensHeight)
   const right = `translate(${round(cx)} 0)`
   const left = `translate(${round(-cx)} 0) scale(-1 1)`
@@ -289,12 +288,35 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
       hw * 0.13, hh * 0.06, -26 * side, { opacity: 0.12 }))
   }
 
-  // ── Amorces de branches (derrière la face avant) ────────────────────────────
+  // ── Branches (reflet + profondeur) ──────────────────────────────────────────
+  // Dessinées en retrait (behind: true) : l'overlay les masque derrière le
+  // contour du visage, elles semblent donc passer derrière la tempe.
+  const armLen = 10 * s
   for (const side of [-1, 1]) {
-    const d = `M ${round(side * (outer - 0.3))} ${round(-lensHeight * 0.12)} L ${round(side * (outer + templeLen))} ${round(-lensHeight * 0.02)}`
+    const x0 = outer - 0.4 * s
+    const y0 = -lensHeight * 0.12
+    const x1 = outer + armLen
+    const y1 = y0 + lensHeight * 0.07
+    const h0 = Math.max(rim * 1.45, 2.4 * s)
+    const h1 = h0 * 0.6
+    const d = [
+      `M ${round(side * x0)} ${round(y0 - h0 / 2)}`,
+      `C ${round(side * (x0 + armLen * 0.4))} ${round(y0 - h0 / 2 - 0.2 * s)} ${round(side * (x1 - armLen * 0.25))} ${round(y1 - h1 / 2)} ${round(side * x1)} ${round(y1 - h1 / 2)}`,
+      `Q ${round(side * (x1 + 1.4 * s))} ${round(y1)} ${round(side * x1)} ${round(y1 + h1 / 2)}`,
+      `C ${round(side * (x1 - armLen * 0.25))} ${round(y1 + h1 / 2)} ${round(side * (x0 + armLen * 0.4))} ${round(y0 + h0 / 2 + 0.2 * s)} ${round(side * x0)} ${round(y0 + h0 / 2)} Z`,
+    ].join(' ')
+    parts.push({ d, fill: 'arm', stroke: 'none', behind: true })
+    // Reflet le long du dessus de la branche (lumière venant du haut).
+    const hl = `M ${round(side * (x0 + 1.1 * s))} ${round(y0 - h0 * 0.27)} Q ${round(side * (x0 + armLen * 0.55))} ${round(y0 - h0 * 0.30)} ${round(side * (x1 - 1.2 * s))} ${round(y1 - h1 * 0.28)}`
     parts.push({
-      d, fill: 'none', stroke: 'temple',
-      strokeWidth: (acetate ? rim * 0.8 : rim * 1.1), opacity: 0.55,
+      d: hl, fill: 'none', stroke: 'light',
+      strokeWidth: Math.max(0.45 * s, rim * 0.3), opacity: 0.5, behind: true,
+    })
+    // Ombre sur le dessous de la branche.
+    const sh = `M ${round(side * (x0 + 1.1 * s))} ${round(y0 + h0 * 0.34)} Q ${round(side * (x0 + armLen * 0.55))} ${round(y0 + h0 * 0.36)} ${round(side * (x1 - 1.2 * s))} ${round(y1 + h1 * 0.30)}`
+    parts.push({
+      d: sh, fill: 'none', stroke: 'dark',
+      strokeWidth: Math.max(0.4 * s, rim * 0.28), opacity: 0.45, behind: true,
     })
   }
 
@@ -385,7 +407,7 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
 
   const allParts = [...shadows, ...parts]
 
-  const viewW = (outer + templeLen) * 2 + 6
+  const viewW = (outer + 10 * s) * 2 + 6
   const top = -lensHeight * 0.82
   const bottom = lensHeight * 0.64
   const viewH = bottom - top
@@ -402,6 +424,8 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
     bridgeMm: bridge,
     rimMm: rim,
     widthMm: outer * 2,
+    outerMm: outer,
+    armLenMm: armLen,
     eyeDropMm: lensHeight * 0.12,
     viewBox,
     widthBox: viewW,
@@ -468,6 +492,17 @@ export function frameDefsMarkup(geometry, prefix = 'frame') {
       `<stop offset="${offset}" stop-color="${color}"${opacity != null ? ` stop-opacity="${opacity}"` : ''}/>`).join('')
     out += `<linearGradient id="${prefix}-rim" x1="0" y1="0" x2="0.9" y2="1">${stops}</linearGradient>`
   }
+  // Branches : fondu vers l'arrière (profondeur), symétrique gauche/droite.
+  const halfArm = (geometry.outerMm || geometry.widthMm / 2) + (geometry.armLenMm || 10) + 2
+  out += `<linearGradient id="${prefix}-arm" gradientUnits="userSpaceOnUse" x1="${round(-halfArm)}" y1="0" x2="${round(halfArm)}" y2="0">`
+    + `<stop offset="0%" stop-color="${c.dark}" stop-opacity="0.25"/>`
+    + `<stop offset="12%" stop-color="${c.dark}" stop-opacity="0.85"/>`
+    + `<stop offset="24%" stop-color="${c.rim}"/>`
+    + `<stop offset="50%" stop-color="${c.rim}"/>`
+    + `<stop offset="76%" stop-color="${c.rim}"/>`
+    + `<stop offset="88%" stop-color="${c.dark}" stop-opacity="0.85"/>`
+    + `<stop offset="100%" stop-color="${c.dark}" stop-opacity="0.25"/>`
+    + '</linearGradient>'
   return out
 }
 
@@ -477,6 +512,7 @@ export function partAttrs(part, geometry, prefix = 'frame') {
   const resolve = (token) => {
     switch (token) {
       case 'rim': return `url(#${prefix}-rim)`
+      case 'arm': return `url(#${prefix}-arm)`
       case 'glass': return `url(#${prefix}-lens)`
       case 'glare': return '#ffffff'
       case 'dark': return c.dark
@@ -513,9 +549,38 @@ export function partMarkup(part, geometry, prefix = 'frame') {
   return `<path d="${part.d}" ${attrString}${transform}/>`
 }
 
+/** Tracés d'un sous-ensemble de pièces (ex. branches seules, masquées). */
+export function framePartsMarkup(parts, geometry, prefix = 'frame') {
+  return parts.map((part) => partMarkup(part, geometry, prefix)).join('')
+}
+
 /** Corps de la monture (repère local en mm), sans les `<defs>`. */
 export function frameBodyMarkup(geometry, prefix = 'frame') {
-  return geometry.parts.map((part) => partMarkup(part, geometry, prefix)).join('')
+  return framePartsMarkup(geometry.parts, geometry, prefix)
+}
+
+/** Polygone SVG (coordonnées image) à partir du contour du visage. */
+export function outlinePolygonPath(points) {
+  if (!Array.isArray(points) || points.length < 3) return ''
+  const parts = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${round(Number(p.x))} ${round(Number(p.y))}`)
+  return `${parts.join(' ')} Z`
+}
+
+/**
+ * Masque SVG « hors visage » : tout est visible (blanc) SAUF le contour du
+ * visage (noir, légèrement flouté). Sert à faire passer les branches derrière
+ * la tempe pour donner l'effet de profondeur.
+ */
+export function faceMaskMarkup(outline, { prefix = 'frame', width, height, blur = 4 } = {}) {
+  const d = outlinePolygonPath(outline)
+  if (!d || !width || !height) return ''
+  const b = Math.max(1, Number(blur) || 0)
+  return `<filter id="${prefix}-feather" x="-20%" y="-20%" width="140%" height="140%">`
+    + `<feGaussianBlur stdDeviation="${round(b)}"/></filter>`
+    + `<mask id="${prefix}-facecut" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">`
+    + `<rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>`
+    + `<path d="${d}" fill="#000000" filter="url(#${prefix}-feather)"/>`
+    + '</mask>'
 }
 
 /** Monture complète (défs + tracés) en chaîne SVG. */

@@ -58,6 +58,7 @@ export default function VirtualTryOnPage({ onBack }) {
   const [imageUrl, setImageUrl] = useState(null)
   const [imageSize, setImageSize] = useState(null)
   const [anchors, setAnchors] = useState(null)
+  const [outline, setOutline] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -84,6 +85,7 @@ export default function VirtualTryOnPage({ onBack }) {
     setLoading(true)
     setError(null)
     setAnchors(null)
+    setOutline(null)
     setImageSize(null)
     try {
       const blob = await (await fetch(url)).blob()
@@ -98,6 +100,7 @@ export default function VirtualTryOnPage({ onBack }) {
         return
       }
       setAnchors(a)
+      setOutline(Array.isArray(result.face_shape?.outline) ? result.face_shape.outline : null)
       setImageSize({ width: result.width, height: result.height })
       setOffset({ x: 0, y: 0 })
       setUserScale(1)
@@ -121,6 +124,7 @@ export default function VirtualTryOnPage({ onBack }) {
     setImageUrl(null)
     setImageSize(null)
     setAnchors(null)
+    setOutline(null)
     setError(null)
     setNotice(null)
   }
@@ -155,6 +159,7 @@ export default function VirtualTryOnPage({ onBack }) {
         imageHeight: imageSize.height,
         geometry,
         transform: t.transform,
+        outline,
         maxSide: 720,
         mime: 'image/jpeg',
         quality: 0.8,
@@ -198,6 +203,7 @@ export default function VirtualTryOnPage({ onBack }) {
         imageHeight: imageSize.height,
         geometry,
         transform: t.transform,
+        outline,
         mime: 'image/png',
       })
       downloadBlob(blob, `essayage-${slugify(geometry.shapeLabel)}-${slugify(geometry.color.label)}.png`)
@@ -297,6 +303,7 @@ export default function VirtualTryOnPage({ onBack }) {
                 imageUrl={imageUrl}
                 anchors={anchors}
                 geometry={geometry}
+                outline={outline}
                 userScale={userScale}
                 offset={offset}
                 onOffsetChange={setOffset}

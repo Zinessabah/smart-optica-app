@@ -6,13 +6,14 @@
  * au doigt/souris : le composant ne fait que remonter le décalage en pixels
  * image (`onOffsetChange`), le parent garde l'état.
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { frameTransform, partAttrs, frameDefsMarkup } from '../core/frameStyles'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { frameTransform, partAttrs, frameDefsMarkup, faceMaskMarkup } from '../core/frameStyles'
 
 export default function TryOnOverlay({
   imageUrl,
   anchors = null,
   geometry = null,
+  outline = null,
   userScale = 1,
   offset = { x: 0, y: 0 },
   onOffsetChange = null,
@@ -44,6 +45,26 @@ export default function TryOnOverlay({
         offsetY: offset?.y || 0,
       })
     : null
+
+  const behindParts = useMemo(
+    () => (geometry ? geometry.parts.filter((p) => p.behind) : []),
+    [geometry],
+  )
+  const frontParts = useMemo(
+    () => (geometry ? geometry.parts.filter((p) => !p.behind) : []),
+    [geometry],
+  )
+  const maskMarkup = useMemo(() => {
+    if (!outline || !size) return ''
+    return faceMaskMarkup(outline, {
+      prefix, width: size.width, height: size.height,
+      blur: Math.max(2, size.width * 0.004),
+    })
+  }, [outline, size, prefix])
+  const defsMarkup = useMemo(() => {
+    if (!geometry) return ''
+    return frameDefsMarkup(geometry, prefix) + maskMarkup
+  }, [geometry, prefix, maskMarkup])
 
   const handlePointerDown = useCallback((e) => {
     if (!editable || !onOffsetChange || !size || !svgRef.current) return
@@ -95,9 +116,27 @@ export default function TryOnOverlay({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}>
-          <defs dangerouslySetInnerHTML={{ __html: frameDefsMarkup(geometry, prefix) }} />
+          <defs dangerouslySetInnerHTML={{ __html: defsMarkup }} />
+          {/* Branches : masquées par le contour du visage → elles passent derrière la tempe. */}
+          {behindParts.length > 0 && (
+            maskMarkup ? (
+              <g mask={`url(#${prefix}-facecut)`}>
+                <g transform={transform.transform}>
+                  {behindParts.map((part, i) => (
+                    <path key={i} d={part.d} transform={part.transform} {...partAttrs(part, geometry, prefix)} />
+                  ))}
+                </g>
+              </g>
+            ) : (
+              <g transform={transform.transform} data-behind="1">
+                {behindParts.map((part, i) => (
+                  <path key={i} d={part.d} transform={part.transform} {...partAttrs(part, geometry, prefix)} />
+                ))}
+              </g>
+            )
+          )}
           <g transform={transform.transform} data-frame={geometry.shapeId} data-color={geometry.colorId}>
-            {geometry.parts.map((part, i) => (
+            {frontParts.map((part, i) => (
               <path key={i} d={part.d} transform={part.transform} {...partAttrs(part, geometry, prefix)} />
             ))}
           </g>

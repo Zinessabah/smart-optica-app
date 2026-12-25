@@ -8,6 +8,8 @@ import {
   frameTransform,
   frameMarkup,
   frameDefsMarkup,
+  outlinePolygonPath,
+  faceMaskMarkup,
 } from './frameStyles'
 
 describe('catalogue de montures', () => {
@@ -47,6 +49,32 @@ describe('catalogue de montures', () => {
         expect(geo.widthMm).toBeLessThan(170)
       }
     }
+  })
+
+  it('chaque monture a des branches derrière le visage (reflet + ombre)', () => {
+    for (const shape of FRAME_SHAPES) {
+      const sectionId = shape.sections.includes('adulte') ? 'adulte' : shape.sections[0]
+      const geo = getFrameGeometry(shape.id, sectionId)
+      const behind = geo.parts.filter((p) => p.behind)
+      // Par côté : remplissage + reflet + ombre → 6 pièces.
+      expect(behind).toHaveLength(6)
+      expect(behind.filter((p) => p.fill === 'arm')).toHaveLength(2)
+      expect(behind.some((p) => p.stroke === 'light')).toBe(true)
+      expect(geo.armLenMm).toBeGreaterThan(5)
+      expect(frameDefsMarkup(geo, 'x')).toContain('id="x-arm"')
+    }
+  })
+
+  it('masque « hors visage » pour la profondeur des branches', () => {
+    const outline = [{ x: 100, y: 100 }, { x: 500, y: 100 }, { x: 500, y: 600 }, { x: 100, y: 600 }]
+    expect(outlinePolygonPath(outline)).toBe('M 100 100 L 500 100 L 500 600 L 100 600 Z')
+    const mask = faceMaskMarkup(outline, { prefix: 'p', width: 1000, height: 800, blur: 4 })
+    expect(mask).toContain('id="p-facecut"')
+    expect(mask).toContain('id="p-feather"')
+    expect(mask).toContain('fill="#ffffff"')
+    expect(mask).toContain('fill="#000000"')
+    expect(faceMaskMarkup([], { prefix: 'p', width: 1000, height: 800 })).toBe('')
+    expect(outlinePolygonPath([{ x: 1, y: 1 }])).toBe('')
   })
 
   it('les montures métal ont des plaquettes de nez, l\'acétate un pont plein', () => {

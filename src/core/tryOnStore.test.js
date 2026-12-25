@@ -90,5 +90,28 @@ describe('export de la monture', () => {
     expect(svg).toContain(t.transform)
     expect(svg).toContain('#f7e08e')  // dégradé métallique doré
     expect(svg).toContain('<defs>')
+    expect(svg).not.toContain('facecut')
+  })
+
+  it('masque les branches derrière le contour du visage à l’export', () => {
+    const geo = getFrameGeometry('carree', 'adulte', 'noir')
+    const anchors = {
+      eye_left: { x: 400, y: 400 }, eye_right: { x: 600, y: 400 },
+      face_width_px: 500, roll_deg: 0,
+    }
+    const t = frameTransform(anchors, geo)
+    const outline = [{ x: 300, y: 250 }, { x: 700, y: 250 }, { x: 700, y: 650 }, { x: 300, y: 650 }]
+    const url = frameLayerDataUrl({
+      imageWidth: 1000, imageHeight: 800, outputWidth: 1000, outputHeight: 800,
+      geometry: geo, transform: t.transform, outline,
+    })
+    const svg = decodeURIComponent(url.split(',')[1])
+    expect(svg).toContain('id="frame-facecut"')
+    expect(svg).toContain('mask="url(#frame-facecut)"')
+    // Les branches sont dans le groupe masqué, avant la face avant.
+    const maskedIdx = svg.indexOf('mask="url(#frame-facecut)"')
+    const frontIdx = svg.indexOf('<g transform="' + t.transform + '">', maskedIdx)
+    expect(maskedIdx).toBeGreaterThan(-1)
+    expect(frontIdx).toBeGreaterThan(maskedIdx)
   })
 })

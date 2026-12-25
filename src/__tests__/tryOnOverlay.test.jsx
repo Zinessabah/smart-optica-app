@@ -61,6 +61,22 @@ describe('TryOnOverlay — monture sur la photo', () => {
     expect(defs.innerHTML).toContain('#f7e08e')
   })
 
+  it('masque les branches derrière le contour du visage quand il est fourni', async () => {
+    const geometry = getFrameGeometry('carree', 'adulte')
+    const outline = [{ x: 300, y: 250 }, { x: 700, y: 250 }, { x: 700, y: 650 }, { x: 300, y: 650 }]
+    const { container } = render(
+      <TryOnOverlay imageUrl="blob:fake" anchors={anchors} geometry={geometry} outline={outline} />,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('svg g[data-frame="carree"]')).not.toBeNull()
+    })
+    const masked = container.querySelector('svg g[mask]')
+    expect(masked).not.toBeNull()
+    expect(masked.getAttribute('mask')).toMatch(/-facecut\)$/)
+    expect(masked.querySelectorAll('path').length).toBe(6)
+    expect(container.querySelector('svg defs').innerHTML).toContain('-facecut')
+  })
+
   it('remonte le déplacement en pixels image pendant le glissement', async () => {
     const geometry = getFrameGeometry('ronde', 'adulte')
     const onOffsetChange = vi.fn()
