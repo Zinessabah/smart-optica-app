@@ -8,6 +8,7 @@
  * Aucun envoi réseau : tout se fait dans le navigateur.
  */
 import { frameDefsMarkup, framePartsMarkup, faceMaskMarkup } from './frameStyles'
+import { lensDefsMarkup, lensOverlayMarkup } from './lensStyles'
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -19,7 +20,7 @@ function loadImage(src) {
 }
 
 /** Couche SVG de la monture seule, aux dimensions de sortie, en data URL. */
-export function frameLayerDataUrl({ imageWidth, imageHeight, outputWidth, outputHeight, geometry, transform, outline = null }) {
+export function frameLayerDataUrl({ imageWidth, imageHeight, outputWidth, outputHeight, geometry, transform, outline = null, lens = null }) {
   const prefix = 'frame'
   const mask = faceMaskMarkup(outline, {
     prefix, width: imageWidth, height: imageHeight,
@@ -33,10 +34,11 @@ export function frameLayerDataUrl({ imageWidth, imageHeight, outputWidth, output
   const behindGroup = behindInner && mask
     ? `<g mask="url(#${prefix}-facecut)">${behindInner}</g>`
     : behindInner
+  const lensLayer = lensOverlayMarkup(geometry, lens, prefix)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">`
-    + `<defs>${frameDefsMarkup(geometry, prefix)}${mask}</defs>`
+    + `<defs>${frameDefsMarkup(geometry, prefix)}${lensDefsMarkup(lens, prefix)}${mask}</defs>`
     + behindGroup
-    + `<g transform="${transform}">${framePartsMarkup(front, geometry, prefix)}</g></svg>`
+    + `<g transform="${transform}">${lensLayer}${framePartsMarkup(front, geometry, prefix)}</g></svg>`
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
@@ -54,6 +56,7 @@ export async function renderTryOnBlob({
   maxSide = null,
   mime = 'image/png',
   quality = 0.92,
+  lens = null,
 }) {
   if (!imageUrl || !geometry || !transform || !imageWidth || !imageHeight) {
     throw new Error('Paramètres d’export incomplets')
@@ -66,7 +69,7 @@ export async function renderTryOnBlob({
   const [photo, layer] = await Promise.all([
     loadImage(imageUrl),
     loadImage(frameLayerDataUrl({
-      imageWidth, imageHeight, outputWidth: outW, outputHeight: outH, geometry, transform, outline,
+      imageWidth, imageHeight, outputWidth: outW, outputHeight: outH, geometry, transform, outline, lens,
     })),
   ])
 

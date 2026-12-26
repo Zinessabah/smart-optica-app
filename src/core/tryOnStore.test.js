@@ -32,7 +32,16 @@ describe('stockage local « Mes essayages »', () => {
     expect(list).toHaveLength(1)
     expect(list[0].id).toBe('a')
     expect(list[0].chosen).toBe(false)
+    expect(list[0].lensTintId).toBe('clair')
+    expect(list[0].lensCoatingId).toBe('aucun')
     expect(JSON.parse(storage.getItem(STORE_KEY)).version).toBe(1)
+  })
+
+  it('conserve la teinte et le traitement choisis avec l’essai', () => {
+    addTryOn(item('b', { lensTintId: 'gris-50', lensCoatingId: 'miroir-or' }), storage)
+    const saved = loadTryOns(storage)[0]
+    expect(saved.lensTintId).toBe('gris-50')
+    expect(saved.lensCoatingId).toBe('miroir-or')
   })
 
   it('garde le plus récent en tête et plafonne la liste', () => {
@@ -113,5 +122,30 @@ describe('export de la monture', () => {
     const frontIdx = svg.indexOf('<g transform="' + t.transform + '">', maskedIdx)
     expect(maskedIdx).toBeGreaterThan(-1)
     expect(frontIdx).toBeGreaterThan(maskedIdx)
+  })
+
+  it('inclut les verres simulés (teinte + traitement) dans la couche exportée', () => {
+    const geo = getFrameGeometry('ronde', 'adulte', 'noir')
+    const anchors = {
+      eye_left: { x: 400, y: 400 }, eye_right: { x: 600, y: 400 },
+      face_width_px: 500, roll_deg: 0,
+    }
+    const t = frameTransform(anchors, geo)
+    const url = frameLayerDataUrl({
+      imageWidth: 1000, imageHeight: 800, outputWidth: 500, outputHeight: 400,
+      geometry: geo, transform: t.transform,
+      lens: { tintId: 'gris-50', coatingId: 'anti-reflet' },
+    })
+    const svg = decodeURIComponent(url.split(',')[1])
+    expect(svg).toContain('id="frame-lens-coat"')
+    expect((svg.match(/data-lens-tint="gris-50"/g) || [])).toHaveLength(2)
+    expect((svg.match(/data-lens-coating="anti-reflet"/g) || [])).toHaveLength(2)
+    // Les calques de verres précèdent la monture dans le groupe de face avant.
+    const groupStart = svg.indexOf('<g transform="' + t.transform + '">')
+    const lensIdx = svg.indexOf('data-lens-tint')
+    const rimIdx = svg.indexOf('stroke="url(#frame-rim)"', groupStart)
+    expect(groupStart).toBeGreaterThan(-1)
+    expect(lensIdx).toBeGreaterThan(groupStart)
+    expect(rimIdx).toBeGreaterThan(lensIdx)
   })
 })

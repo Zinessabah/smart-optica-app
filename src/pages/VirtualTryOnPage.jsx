@@ -20,6 +20,8 @@ import {
   SECTIONS, FRAME_COLORS, framesForSection, getFrameGeometry,
   frameTransform, partAttrs, frameDefsMarkup,
 } from '../core/frameStyles'
+import { DEFAULT_LENS, lensLabel, isDefaultLens } from '../core/lensStyles'
+import LensControls from '../components/LensControls'
 import {
   loadTryOns, addTryOn, removeTryOn, setChosenTryOn, clearTryOns,
   makeTryOnId,
@@ -54,7 +56,7 @@ function FrameThumb({ shapeId, sectionId, colorId, size = 'md' }) {
   )
 }
 
-export default function VirtualTryOnPage({ onBack }) {
+export default function VirtualTryOnPage({ onBack, onOpenLensDemo = null }) {
   const [imageUrl, setImageUrl] = useState(null)
   const [imageSize, setImageSize] = useState(null)
   const [anchors, setAnchors] = useState(null)
@@ -65,6 +67,10 @@ export default function VirtualTryOnPage({ onBack }) {
   const [sectionId, setSectionId] = useState(SECTIONS[0].id)
   const [shapeId, setShapeId] = useState(() => framesForSection(SECTIONS[0].id)[0].id)
   const [colorId, setColorId] = useState(FRAME_COLORS[0].id)
+  const [lensTintId, setLensTintId] = useState(DEFAULT_LENS.tintId)
+  const [lensCoatingId, setLensCoatingId] = useState(DEFAULT_LENS.coatingId)
+  const [lensUvLevel, setLensUvLevel] = useState(DEFAULT_LENS.uvLevel)
+  const [compareLenses, setCompareLenses] = useState(true)
   const [userScale, setUserScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
 
@@ -78,6 +84,13 @@ export default function VirtualTryOnPage({ onBack }) {
     () => getFrameGeometry(shapeId, sectionId, colorId),
     [shapeId, sectionId, colorId],
   )
+  const lens = useMemo(
+    () => ({ tintId: lensTintId, coatingId: lensCoatingId, uvLevel: lensUvLevel }),
+    [lensTintId, lensCoatingId, lensUvLevel],
+  )
+  const activeLensLabel = lensLabel(lens)
+  const lensHasEffect = !isDefaultLens(lens)
+  const itemLensLabel = (item) => lensLabel({ tintId: item.lensTintId, coatingId: item.lensCoatingId })
   const sectionFrames = useMemo(() => framesForSection(sectionId), [sectionId])
   const chosen = saved.find((it) => it.chosen) || null
 
@@ -160,6 +173,7 @@ export default function VirtualTryOnPage({ onBack }) {
         geometry,
         transform: t.transform,
         outline,
+        lens,
         maxSide: 720,
         mime: 'image/jpeg',
         quality: 0.8,
@@ -174,6 +188,8 @@ export default function VirtualTryOnPage({ onBack }) {
         colorLabel: geometry.color.label,
         sectionId: geometry.sectionId,
         sectionLabel: section.label,
+        lensTintId: lensTintId,
+        lensCoatingId: lensCoatingId,
         userScale,
         offsetX: offset.x,
         offsetY: offset.y,
@@ -181,8 +197,9 @@ export default function VirtualTryOnPage({ onBack }) {
       })
       setSaved(next)
       const persisted = loadTryOns().some((it) => it.id === id)
+      const lensText = activeLensLabel ? ` · ${activeLensLabel}` : ''
       setNotice(persisted
-        ? { type: 'ok', text: `« ${geometry.shapeLabel} · ${geometry.color.label} » enregistré dans Mes essayages.` }
+        ? { type: 'ok', text: `« ${geometry.shapeLabel} · ${geometry.color.label}${lensText} » enregistré dans Mes essayages.` }
         : { type: 'err', text: "Stockage local plein : l'essai n'a pas pu être sauvegardé." })
     } catch (e) {
       setNotice({ type: 'err', text: e?.message || "Enregistrement impossible." })
@@ -204,9 +221,11 @@ export default function VirtualTryOnPage({ onBack }) {
         geometry,
         transform: t.transform,
         outline,
+        lens,
         mime: 'image/png',
       })
-      downloadBlob(blob, `essayage-${slugify(geometry.shapeLabel)}-${slugify(geometry.color.label)}.png`)
+      const lensSuffix = activeLensLabel ? `-${slugify(activeLensLabel)}` : ''
+      downloadBlob(blob, `essayage-${slugify(geometry.shapeLabel)}-${slugify(geometry.color.label)}${lensSuffix}.png`)
       setNotice({ type: 'ok', text: 'Image de l’essai exportée.' })
     } catch (e) {
       setNotice({ type: 'err', text: e?.message || "Export impossible." })
@@ -236,6 +255,41 @@ export default function VirtualTryOnPage({ onBack }) {
   }
 
   const btnBase = 'flex items-center justify-center gap-1.5 rounded-full font-medium text-sm transition-opacity hover:opacity-90 disabled:opacity-50'
+
+  // Panneau « Verres » : sélecteur partagé + accès à la démonstration dédiée.
+  const lensPanel = (
+    <div id="lens-section" data-lens-panel="1" className="rounded-2xl p-3 space-y-3"
+      style={{ background: 'var(--color-card)', border: '1px solid var(--color-border)' }}>
+      <LensControls
+        tintId={lensTintId} coatingId={lensCoatingId} uvLevel={lensUvLevel}
+        onTintChange={setLensTintId} onCoatingChange={setLensCoatingId} onUvChange={setLensUvLevel}
+      />
+      {lensHasEffect && (
+        <div className="space-y-1">
+          <button type="button" onClick={() => setCompareLenses((v) => !v)}
+            aria-pressed={compareLenses}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-medium transition-opacity hover:opacity-80"
+            style={compareLenses
+              ? { background: 'rgba(124,58,237,0.12)', color: '#7c3aed', border: '1px solid #c4b5fd' }
+              : { background: 'var(--color-bg)', color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>
+            ⇄ {compareLenses ? 'Comparaison avant / après sur le visage' : 'Afficher la comparaison avant / après'}
+          </button>
+          {compareLenses && (
+            <p className="text-[9px] leading-snug text-center" style={{ color: 'var(--color-text-dim)' }}>
+              Glisse la poignée ⇄ sur l’aperçu : à gauche sans filtre, à droite avec filtre.
+            </p>
+          )}
+        </div>
+      )}
+      {onOpenLensDemo && (
+        <button type="button" onClick={onOpenLensDemo}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-medium transition-opacity hover:opacity-80"
+          style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed', border: '1px solid #c4b5fd' }}>
+          <Glasses size={12} /> Voir la démonstration dédiée (avant / après)
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -307,12 +361,14 @@ export default function VirtualTryOnPage({ onBack }) {
                 userScale={userScale}
                 offset={offset}
                 onOffsetChange={setOffset}
+                lens={lens}
+                compare={compareLenses}
               />
               <div className="text-[10px] text-center leading-relaxed" style={{ color: 'var(--color-text-dim)' }}>
                 Glisse la monture pour la repositionner · Essayage indicatif, ne remplace pas l'essayage réel
               </div>
 
-              {/* Sections : Femme / Adulte / Enfant */}
+              {/* Sections : Femme / Homme / Enfant */}
               <div className="grid grid-cols-3 gap-1.5 rounded-full p-1"
                 style={{ background: 'var(--color-card)', border: '1px solid var(--color-border)' }}>
                 {SECTIONS.map((s) => (
@@ -362,6 +418,8 @@ export default function VirtualTryOnPage({ onBack }) {
                     }} />
                 ))}
               </div>
+
+              {lensPanel}
 
               {/* Taille + recentrage */}
               <div className="flex items-center gap-3">
@@ -420,7 +478,9 @@ export default function VirtualTryOnPage({ onBack }) {
                     <>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--color-text-dim)' }}>
-                          {chosen ? `Choix : ${chosen.frameLabel} · ${chosen.colorLabel}` : 'Choisis ta monture préférée'}
+                          {chosen
+                            ? `Choix : ${chosen.frameLabel} · ${chosen.colorLabel}${itemLensLabel(chosen) ? ` · ${itemLensLabel(chosen)}` : ''}`
+                            : 'Choisis ta monture préférée'}
                         </span>
                         <button onClick={handleClear}
                           className="flex items-center gap-1 text-[10px] font-medium"
@@ -449,6 +509,11 @@ export default function VirtualTryOnPage({ onBack }) {
                                 <div className="text-[9px]" style={{ color: 'var(--color-text-dim)' }}>
                                   {item.sectionLabel}
                                 </div>
+                                {itemLensLabel(item) && (
+                                  <div className="text-[9px] truncate" style={{ color: '#7c3aed' }}>
+                                    {itemLensLabel(item)}
+                                  </div>
+                                )}
                                 <div className="flex gap-1.5">
                                   <button onClick={() => handleChoose(item.id)}
                                     className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-medium"

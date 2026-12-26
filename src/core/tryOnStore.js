@@ -84,6 +84,8 @@ export function addTryOn(item, storage = defaultStorage()) {
     userScale: Number.isFinite(item.userScale) ? item.userScale : 1,
     offsetX: Number.isFinite(item.offsetX) ? item.offsetX : 0,
     offsetY: Number.isFinite(item.offsetY) ? item.offsetY : 0,
+    lensTintId: item.lensTintId || 'clair',
+    lensCoatingId: item.lensCoatingId || 'aucun',
     image: item.image || '',
     chosen: Boolean(item.chosen),
   }

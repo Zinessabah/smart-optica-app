@@ -7,6 +7,7 @@ import PupilMarker from './PupilMarker'
 import ResultCard from './ResultCard'
 import RealityAugmentedPage from './pages/RealityAugmentedPage'
 import VirtualTryOnPage from './pages/VirtualTryOnPage'
+import LensDemoPage from './pages/LensDemoPage'
 import { analyzeImage, checkHealth } from './services/api'
 import AuthScreen from './components/AuthScreen'
 import HistoryPage from './pages/HistoryPage'
@@ -18,7 +19,7 @@ import { isNativeApp, requestNativePhotos } from './core/nativeBridge'
 import { isIOSDevice } from './core/cameraCapture'
 
 // ── Écran d'accueil simplifié ──
-function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn }) {
+function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn, onLensSimulation }) {
   /**
    * Bouton « Prendre 2 photos ».
    *
@@ -128,6 +129,20 @@ function HomeScreen({ onStart, onHistory, onRealityAugmented, onVirtualTryOn }) 
             </div>
           </button>
         </div>
+
+        <button onClick={onLensSimulation} className={`${card} px-4 py-3 mt-2.5`} style={cardStyle}>
+          <div className="w-[38px] h-[38px] rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: 'rgba(124,58,237,0.14)' }}>
+            <Glasses size={18} style={{ color: '#a78bfa' }} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <span className="block text-[15px] font-medium" style={{ color: 'var(--color-text)' }}>Verres & traitements</span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+              Avant / après : teintes et traitements sur la monture
+            </span>
+          </div>
+          {chevron}
+        </button>
       </section>
 
       {/* ── Suivi ── */}
@@ -408,12 +423,19 @@ export default function App() {
             onHistory={() => setView('history')}
             onRealityAugmented={() => setStep('ar')}
             onVirtualTryOn={() => setStep('tryon')}
+            onLensSimulation={() => setStep('lenslab')}
           />
         )}
 
         {step === 'ar' && <RealityAugmentedPage onBack={() => setStep('home')} />}
 
-        {step === 'tryon' && <VirtualTryOnPage onBack={() => setStep('home')} />}
+        {step === 'tryon' && (
+          <VirtualTryOnPage onBack={() => setStep('home')} onOpenLensDemo={() => setStep('lenslab')} />
+        )}
+
+        {step === 'lenslab' && (
+          <LensDemoPage onBack={() => setStep('home')} onTryOnPhoto={() => setStep('tryon')} />
+        )}
 
         {step === 'photo' && (
           <div className="space-y-4">

@@ -77,6 +77,73 @@ describe('TryOnOverlay — monture sur la photo', () => {
     expect(container.querySelector('svg defs').innerHTML).toContain('-facecut')
   })
 
+  it('superpose les calques de verres et le comparateur avant / après', async () => {
+    const geometry = getFrameGeometry('ronde', 'adulte')
+    const { container, rerender } = render(
+      <TryOnOverlay imageUrl="blob:fake" anchors={anchors} geometry={geometry}
+        lens={{ tintId: 'gris-50', coatingId: 'anti-reflet' }} />,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('svg g[data-lens="1"]')).not.toBeNull()
+    })
+    const lensGroup = container.querySelector('svg g[data-lens="1"]')
+    expect(lensGroup.querySelectorAll('path[data-lens-tint="gris-50"]')).toHaveLength(2)
+    expect(lensGroup.querySelectorAll('path[data-lens-coating="anti-reflet"]')).toHaveLength(2)
+    expect(container.querySelector('svg defs').innerHTML).toContain('-lens-coat')
+    // Comparateur sur le visage : côté « sans » (reflets de fenêtre) + poignée.
+    const beforeGroup = container.querySelector('svg g[data-lens-before="1"]')
+    expect(beforeGroup).not.toBeNull()
+    expect(beforeGroup.getAttribute('clip-path')).toMatch(/-clip-before\)$/)
+    expect(lensGroup.getAttribute('clip-path')).toMatch(/-clip-after\)$/)
+    expect(container.querySelector('svg g[data-compare-handle="1"]')).not.toBeNull()
+    expect(container.querySelector('svg defs').innerHTML).toContain('-lensclip')
+    // Ordre : calques des verres avant le groupe de la monture (cerclage au-dessus).
+    const frameGroup = container.querySelector('svg g[data-frame="ronde"]')
+    expect(beforeGroup.compareDocumentPosition(lensGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(lensGroup.compareDocumentPosition(frameGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Verre clair sans traitement : aucun calque ni comparateur.
+    rerender(
+      <TryOnOverlay imageUrl="blob:fake" anchors={anchors} geometry={geometry}
+        lens={{ tintId: 'clair', coatingId: 'aucun' }} />,
+    )
+    expect(container.querySelector('svg g[data-lens="1"]')).toBeNull()
+    expect(container.querySelector('svg g[data-lens-before="1"]')).toBeNull()
+    expect(container.querySelector('svg g[data-compare-handle="1"]')).toBeNull()
+    expect(container.querySelector('svg defs').innerHTML).not.toContain('-lens-coat')
+
+    // Comparateur désactivé explicitement : rendu final seulement.
+    rerender(
+      <TryOnOverlay imageUrl="blob:fake" anchors={anchors} geometry={geometry}
+        lens={{ tintId: 'gris-50', coatingId: 'anti-reflet' }} compare={false} />,
+    )
+    const plain = container.querySelector('svg g[data-lens="1"]')
+    expect(plain).not.toBeNull()
+    expect(plain.getAttribute('clip-path')).toBeNull()
+    expect(container.querySelector('svg g[data-lens-before="1"]')).toBeNull()
+    expect(container.querySelector('svg g[data-compare-handle="1"]')).toBeNull()
+  })
+
+  it('la poignée du comparateur déplace la découpe avant / après', async () => {
+    const geometry = getFrameGeometry('ronde', 'adulte')
+    const { container } = render(
+      <TryOnOverlay imageUrl="blob:fake" anchors={anchors} geometry={geometry}
+        lens={{ tintId: 'gris-50', coatingId: 'aucun' }} />,
+    )
+    const handle = await waitFor(() => {
+      const el = container.querySelector('svg g[data-compare-handle="1"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    // Affichage 500 px pour une image 1000 px → 1 px écran = 2 px image.
+    // Départ à 50 % (x = 500) ; glisser vers clientX=300 → 600 px image → 60 %.
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 250 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300 })
+    const defs = container.querySelector('svg defs').innerHTML
+    expect(defs).toContain('-clip-after"><rect x="600"')
+    fireEvent.pointerUp(handle, { pointerId: 1 })
+  })
+
   it('remonte le déplacement en pixels image pendant le glissement', async () => {
     const geometry = getFrameGeometry('ronde', 'adulte')
     const onOffsetChange = vi.fn()

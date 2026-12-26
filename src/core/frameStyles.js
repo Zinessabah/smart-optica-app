@@ -21,7 +21,7 @@
 
 export const SECTIONS = [
   { id: 'femme', label: 'Femme', faceWidthRefMm: 132, frameScale: 0.97 },
-  { id: 'adulte', label: 'Adulte', faceWidthRefMm: 138, frameScale: 1.0 },
+  { id: 'adulte', label: 'Homme', faceWidthRefMm: 138, frameScale: 1.0 },
   { id: 'enfant', label: 'Enfant', faceWidthRefMm: 116, frameScale: 0.86 },
 ]
 
@@ -430,6 +430,12 @@ export function getFrameGeometry(shapeId, sectionId, colorId = 'noir') {
     viewBox,
     widthBox: viewW,
     heightBox: viewH,
+    // Tracés des deux verres (repère local, mm) : sert aux calques de
+    // simulation de verres (teintes / traitements) sans retoucher `parts`.
+    lenses: [
+      { d: lensD, transform: right, side: 'right' },
+      { d: lensD, transform: left, side: 'left' },
+    ],
     parts: allParts,
   }
 }
